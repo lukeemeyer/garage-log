@@ -1,0 +1,20 @@
+name: Net test
+on:
+  push:
+    branches: [nettest]
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Overpass exactly as the app sends it
+        run: |
+          for server in https://overpass-api.de/api/interpreter https://overpass.kumi.systems/api/interpreter https://overpass.private.coffee/api/interpreter; do
+            Q='[out:json][timeout:20];nwr["amenity"="fuel"](around:3000,41.878100,-87.629800);out center tags 80;'
+            echo "== $server"
+            curl -sS -m 40 -A "Glovebox/2.0.6 (personal Android app)" -H "Accept: application/json" \
+              --data-urlencode "data=$Q" -o out.json -w "HTTP %{http_code}\n" "$server" || true
+            python3 -c "import json;d=json.load(open('out.json'));print('elements',len(d.get('elements',[])),'remark',d.get('remark'));print([e.get('tags',{}).get('name') for e in d.get('elements',[])][:8])" 2>&1 | head -3
+            Q2='[out:json][timeout:20];nwr["amenity"="fuel"](41.86,-87.66,41.90,-87.60);out center tags 80;'
+            curl -sS -m 40 -A "Glovebox/2.0.6 (personal Android app)" --data-urlencode "data=$Q2" -o out2.json -w "bbox HTTP %{http_code}\n" "$server" || true
+            python3 -c "import json;d=json.load(open('out2.json'));print('bbox elements',len(d.get('elements',[])))" 2>&1 | head -2
+          done
