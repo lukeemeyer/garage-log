@@ -208,7 +208,8 @@ private fun OdometerDetail(modifier: Modifier, vid: Long, data: VehicleData, ran
                 SubText("Readings you logged by hand can be deleted here. The rest come from your fill-ups, services and expenses.")
             }
         }
-        items(timeline, key = { "${it.date}-${it.odometer}-${it.source}-${it.readingId}" }) { e ->
+        // No keys: two records can share a date, mileage and name.
+        items(timeline) { e ->
             Card(Modifier.fillMaxWidth()) {
                 Row(Modifier.padding(start = 12.dp, top = 8.dp, bottom = 8.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     IconBadge(R.drawable.ic_overview, accent, size = 34)
