@@ -2,16 +2,32 @@ package app.garagelog.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.remember
+import app.garagelog.GarageApp
+import app.garagelog.Graph
+
+/** Tabs on a vehicle, in order. */
+object Tabs {
+    const val OVERVIEW = 0
+    const val FUEL = 1
+    const val SERVICE = 2
+    const val EXPENSES = 3
+    const val DOCS = 4
+    val TITLES = listOf("Overview", "Fuel", "Service", "Expenses", "Docs")
+}
 
 sealed interface Screen {
     data object Home : Screen
-    data class VehicleDetail(val vehicleId: Long, val tab: Int = 0) : Screen
+    data class VehicleDetail(val vehicleId: Long, val tab: Int = Tabs.OVERVIEW) : Screen
     data class EditVehicle(val vehicleId: Long?) : Screen
     data class EditFuel(val vehicleId: Long, val fuelId: Long?) : Screen
     data class EditService(val vehicleId: Long, val serviceId: Long?) : Screen
+    data class EditExpense(val vehicleId: Long, val expenseId: Long?) : Screen
     data class EditReminder(val vehicleId: Long, val reminderId: Long?) : Screen
+    data class EditSpecs(val vehicleId: Long) : Screen
+    data object Types : Screen
     data object Settings : Screen
 }
 
@@ -37,12 +53,52 @@ class Navigator(private val stack: MutableList<Screen>) {
     fun backToHome() {
         while (stack.size > 1) stack.removeAt(stack.lastIndex)
     }
+
+    fun reset(screens: List<Screen>) {
+        stack.clear()
+        stack.addAll(screens)
+    }
+}
+
+/** The vehicle the app opens to and shortcuts act on, if one can be chosen. */
+fun defaultVehicleId(): Long? {
+    val repo = Graph.repo
+    val chosen = Graph.settings.defaultVehicleId
+    if (chosen != 0L && repo.vehicle(chosen) != null) return chosen
+    val all = repo.vehicles()
+    return if (all.size == 1) all.first().id else null
+}
+
+/** Where the app starts, given settings and an optional shortcut action. */
+fun startScreens(action: String?): List<Screen> {
+    val vid = defaultVehicleId()
+    val base = mutableListOf<Screen>(Screen.Home)
+    if (vid != null) {
+        val tab = when (action) {
+            GarageApp.ACTION_ADD_FUEL -> Tabs.FUEL
+            GarageApp.ACTION_ADD_SERVICE -> Tabs.SERVICE
+            GarageApp.ACTION_ADD_EXPENSE -> Tabs.EXPENSES
+            else -> Graph.settings.startTab
+        }
+        if (tab >= 0) base.add(Screen.VehicleDetail(vid, tab.coerceIn(0, Tabs.TITLES.lastIndex)))
+        when (action) {
+            GarageApp.ACTION_ADD_FUEL -> base.add(Screen.EditFuel(vid, null))
+            GarageApp.ACTION_ADD_SERVICE -> base.add(Screen.EditService(vid, null))
+            GarageApp.ACTION_ADD_EXPENSE -> base.add(Screen.EditExpense(vid, null))
+        }
+    }
+    return base
 }
 
 @Composable
-fun GarageLogApp() {
-    val stack = remember { mutableStateListOf<Screen>(Screen.Home) }
+fun GarageLogApp(action: String?, actionKey: Int) {
+    val stack = remember { mutableStateListOf<Screen>().apply { addAll(startScreens(action)) } }
     val nav = remember { Navigator(stack) }
+
+    // A shortcut used while the app is already open.
+    LaunchedEffect(actionKey) {
+        if (actionKey > 0 && action != null) nav.reset(startScreens(action))
+    }
 
     BackHandler(enabled = stack.size > 1) { nav.back() }
 
@@ -52,7 +108,10 @@ fun GarageLogApp() {
         is Screen.EditVehicle -> VehicleEditor(nav, screen.vehicleId)
         is Screen.EditFuel -> FuelEditor(nav, screen.vehicleId, screen.fuelId)
         is Screen.EditService -> ServiceEditor(nav, screen.vehicleId, screen.serviceId)
+        is Screen.EditExpense -> ExpenseEditor(nav, screen.vehicleId, screen.expenseId)
         is Screen.EditReminder -> ReminderEditor(nav, screen.vehicleId, screen.reminderId)
+        is Screen.EditSpecs -> SpecsEditor(nav, screen.vehicleId)
+        Screen.Types -> TypesScreen(nav)
         Screen.Settings -> SettingsScreen(nav)
     }
 }

@@ -56,7 +56,7 @@ fun HomeScreen(nav: Navigator) {
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Garage Log") },
+                title = { Text("Glovebox") },
                 actions = {
                     IconButton(onClick = { nav.go(Screen.Settings) }) {
                         Icon(Icons.Filled.Settings, contentDescription = "Settings and backups")

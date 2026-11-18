@@ -2,7 +2,12 @@
 
 package app.garagelog.ui
 
+import android.Manifest
 import android.content.ActivityNotFoundException
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -19,6 +24,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -263,4 +270,76 @@ fun rememberDocumentPicker(onPicked: (uri: Uri, suggestedName: String) -> Unit):
             }
         )
     }
+}
+
+/** A button that opens a menu of choices. */
+@Composable
+fun <T> DropdownField(
+    label: String,
+    options: List<T>,
+    selected: T,
+    optionLabel: (T) -> String,
+    onSelect: (T) -> Unit,
+    modifier: Modifier = Modifier.fillMaxWidth()
+) {
+    var open by remember { mutableStateOf(false) }
+    Box(modifier) {
+        OutlinedButton(onClick = { open = true }, modifier = Modifier.fillMaxWidth()) {
+            Text(if (label.isBlank()) optionLabel(selected) else "$label: ${optionLabel(selected)}")
+        }
+        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            options.forEach { option ->
+                DropdownMenuItem(
+                    text = { Text(optionLabel(option)) },
+                    onClick = {
+                        open = false
+                        onSelect(option)
+                    }
+                )
+            }
+        }
+    }
+}
+
+fun copyToClipboard(context: Context, label: String, text: String) {
+    val cm = context.getSystemService(ClipboardManager::class.java) ?: return
+    cm.setPrimaryClip(ClipData.newPlainText(label, text))
+    Toast.makeText(context, "Copied $label", Toast.LENGTH_SHORT).show()
+}
+
+/** Opens the phone's browser with a search (DuckDuckGo, so it isn't tied to Google). */
+fun openWebSearch(context: Context, query: String) {
+    val url = "https://duckduckgo.com/?q=" + Uri.encode(query)
+    try {
+        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+    } catch (e: ActivityNotFoundException) {
+        Toast.makeText(context, "No browser found", Toast.LENGTH_SHORT).show()
+    }
+}
+
+val LOCATION_PERMISSIONS = arrayOf(
+    Manifest.permission.ACCESS_FINE_LOCATION,
+    Manifest.permission.ACCESS_COARSE_LOCATION
+)
+
+/** Asks for location; calls back with whether any location access was granted. */
+@Composable
+fun rememberLocationPermission(onResult: (Boolean) -> Unit): () -> Unit {
+    val current by rememberUpdatedState(onResult)
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { grants ->
+        current(grants.values.any { it })
+    }
+    return remember(launcher) { { launcher.launch(LOCATION_PERMISSIONS) } }
+}
+
+/** "Save anyway?" when an odometer value looks like a typo. */
+@Composable
+fun OdometerWarningDialog(message: String, onSaveAnyway: () -> Unit, onFix: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onFix,
+        title = { Text("Check the odometer") },
+        text = { Text(message) },
+        confirmButton = { TextButton(onClick = onSaveAnyway) { Text("Save anyway") } },
+        dismissButton = { TextButton(onClick = onFix) { Text("Fix it") } }
+    )
 }

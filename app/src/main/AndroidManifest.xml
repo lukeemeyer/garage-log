@@ -1,8 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- No INTERNET permission: this app cannot go online. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Internet is only used when you ask for it: the station map and VIN lookup. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Location is only read while the app is open, to recognise gas stations. -->
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-feature android:name="android.hardware.location.gps" android:required="false" />
 
     <application
         android:name=".GarageApp"

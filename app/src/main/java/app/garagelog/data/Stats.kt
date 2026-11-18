@@ -18,6 +18,7 @@ data class VehicleStats(
     val milesTracked: Double?,
     val fuelCost: Double,
     val serviceCost: Double,
+    val expenseCost: Double,
     val gallons: Double,
     val fillUps: Int,
     val averageMpg: Double?,
@@ -25,7 +26,7 @@ data class VehicleStats(
     val costPerMile: Double?,
     val mpgPoints: List<MpgPoint>
 ) {
-    val totalCost: Double get() = fuelCost + serviceCost
+    val totalCost: Double get() = fuelCost + serviceCost + expenseCost
 }
 
 /**
@@ -56,14 +57,21 @@ fun computeMpg(fills: List<FuelEntry>): List<MpgPoint> {
     return out
 }
 
-fun computeStats(fills: List<FuelEntry>, services: List<ServiceRecord>): VehicleStats {
+fun computeStats(
+    fills: List<FuelEntry>,
+    services: List<ServiceRecord>,
+    expenses: List<Expense> = emptyList(),
+    readings: List<OdometerReading> = emptyList()
+): VehicleStats {
     val points = computeMpg(fills)
-    val odometers = fills.map { it.odometer } + services.map { it.odometer }
+    val odometers = fills.map { it.odometer } + services.map { it.odometer } +
+        expenses.mapNotNull { it.odometer } + readings.map { it.odometer }
     val maxOdo = odometers.maxOrNull()
     val minOdo = odometers.minOrNull()
     val milesTracked = if (maxOdo != null && minOdo != null && maxOdo > minOdo) maxOdo - minOdo else null
     val fuelCost = fills.sumOf { it.total }
     val serviceCost = services.sumOf { it.total }
+    val expenseCost = expenses.sumOf { it.amount }
     val segMiles = points.sumOf { it.miles }
     val segGallons = points.sumOf { it.gallons }
     return VehicleStats(
@@ -71,11 +79,12 @@ fun computeStats(fills: List<FuelEntry>, services: List<ServiceRecord>): Vehicle
         milesTracked = milesTracked,
         fuelCost = fuelCost,
         serviceCost = serviceCost,
+        expenseCost = expenseCost,
         gallons = fills.sumOf { it.gallons },
         fillUps = fills.size,
         averageMpg = if (segGallons > 0.0) segMiles / segGallons else null,
         lastMpg = points.lastOrNull()?.mpg,
-        costPerMile = if (milesTracked != null) (fuelCost + serviceCost) / milesTracked else null,
+        costPerMile = if (milesTracked != null) (fuelCost + serviceCost + expenseCost) / milesTracked else null,
         mpgPoints = points
     )
 }
@@ -98,26 +107,76 @@ fun reminderState(r: Reminder, today: Long, currentOdometer: Double?): DueState 
     return if (dateSoon || odoSoon) DueState.SOON else DueState.OK
 }
 
+fun addInterval(epochDay: Long, amount: Int, unit: IntervalUnit): Long {
+    val d = LocalDate.ofEpochDay(epochDay)
+    return when (unit) {
+        IntervalUnit.DAY -> d.plusDays(amount.toLong())
+        IntervalUnit.WEEK -> d.plusWeeks(amount.toLong())
+        IntervalUnit.MONTH -> d.plusMonths(amount.toLong())
+        IntervalUnit.YEAR -> d.plusYears(amount.toLong())
+    }.toEpochDay()
+}
+
 /**
- * Marks a reminder done. Repeating reminders roll forward from today / the current
+ * For a repeating reminder: sets when it was last done and works out the next due
+ * date and mileage from its intervals. Only the parts that repeat get a due point.
+ */
+fun withLastDone(r: Reminder, doneDate: Long, doneOdometer: Double?): Reminder {
+    val amount = r.intervalAmount
+    val unit = r.intervalUnit
+    val miles = r.intervalMiles
+    val nextDate = if (amount != null && unit != null) addInterval(doneDate, amount, unit) else null
+    val nextOdo = if (miles != null && doneOdometer != null) doneOdometer + miles else null
+    return r.copy(
+        lastDoneDate = doneDate,
+        lastDoneOdometer = doneOdometer,
+        dueDate = nextDate,
+        dueOdometer = nextOdo
+    )
+}
+
+/**
+ * Marks a reminder done. Repeating reminders roll forward from the given date and
  * odometer; one-time reminders return null (caller deletes them).
  */
-fun completeReminder(r: Reminder, today: Long, currentOdometer: Double?): Reminder? {
+fun completeReminder(r: Reminder, doneDate: Long, doneOdometer: Double?): Reminder? {
     if (!r.repeats) return null
-    val months = r.repeatMonths
-    val miles = r.repeatMiles
-    // Only the parts that repeat roll forward; a one-off date or mileage is cleared.
-    val newDate = if (months != null) {
-        LocalDate.ofEpochDay(today).plusMonths(months.toLong()).toEpochDay()
-    } else {
-        null
-    }
-    val newOdo = if (miles != null) {
-        (currentOdometer ?: r.dueOdometer ?: 0.0) + miles
-    } else {
-        null
-    }
-    return r.copy(dueDate = newDate, dueOdometer = newOdo)
+    return withLastDone(r, doneDate, doneOdometer ?: r.lastDoneOdometer)
+}
+
+fun intervalText(miles: Double?, amount: Int?, unit: IntervalUnit?): String? {
+    val parts = mutableListOf<String>()
+    if (miles != null) parts.add(String.format(java.util.Locale.US, "%,.0f mi", miles))
+    if (amount != null && unit != null) parts.add("$amount ${unit.label(amount)}")
+    return if (parts.isEmpty()) null else "Every " + parts.joinToString(" or ")
 }
 
 fun today(): Long = LocalDate.now().toEpochDay()
+
+// ---------------- Odometer sanity check ----------------
+
+data class OdoPoint(val date: Long, val odometer: Double)
+
+/**
+ * Looks for a likely typo: a reading lower than an earlier record, higher than a later
+ * one, or an impossible jump. Returns a warning to show, or null if it looks fine.
+ */
+fun odometerWarning(date: Long, odometer: Double, others: List<OdoPoint>): String? {
+    val before = others.filter { it.date <= date }.maxByOrNull { it.odometer }
+    val after = others.filter { it.date > date }.minByOrNull { it.odometer }
+    val fmt = { v: Double -> String.format(java.util.Locale.US, "%,.0f mi", v) }
+    if (before != null && odometer < before.odometer) {
+        return "That's lower than ${fmt(before.odometer)}, recorded on ${LocalDate.ofEpochDay(before.date)}."
+    }
+    if (after != null && odometer > after.odometer) {
+        return "That's higher than ${fmt(after.odometer)}, recorded later on ${LocalDate.ofEpochDay(after.date)}."
+    }
+    if (before != null) {
+        val days = (date - before.date).coerceAtLeast(1)
+        val jump = odometer - before.odometer
+        if (jump > 1500.0 * days && jump > 3000.0) {
+            return "That's ${fmt(jump)} since ${LocalDate.ofEpochDay(before.date)}. Is there an extra digit?"
+        }
+    }
+    return null
+}

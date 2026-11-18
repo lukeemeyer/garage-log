@@ -5,6 +5,13 @@ import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 
+/**
+ * Schema history:
+ *  v1 — vehicles, fuel, services, service_items, reminders, documents
+ *  v2 — item types (service + expense), expenses, specs, stations, odometer readings,
+ *       interval-based reminders. A fresh install runs v1 then every upgrade step, so a
+ *       new database and an upgraded one always end up identical.
+ */
 class GarageDb(context: Context) : SQLiteOpenHelper(context, NAME, null, VERSION) {
 
     override fun onConfigure(db: SQLiteDatabase) {
@@ -13,106 +20,169 @@ class GarageDb(context: Context) : SQLiteOpenHelper(context, NAME, null, VERSION
     }
 
     override fun onCreate(db: SQLiteDatabase) {
-        db.execSQL(
-            """
-            CREATE TABLE vehicles (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                name TEXT NOT NULL,
-                year INTEGER,
-                make TEXT NOT NULL DEFAULT '',
-                model TEXT NOT NULL DEFAULT '',
-                plate TEXT NOT NULL DEFAULT '',
-                vin TEXT NOT NULL DEFAULT '',
-                notes TEXT NOT NULL DEFAULT ''
-            )
-            """.trimIndent()
-        )
-        db.execSQL(
-            """
-            CREATE TABLE fuel (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                vehicle_id INTEGER NOT NULL REFERENCES vehicles(id) ON DELETE CASCADE,
-                date INTEGER NOT NULL,
-                odometer REAL NOT NULL,
-                gallons REAL NOT NULL,
-                price REAL NOT NULL,
-                total REAL NOT NULL,
-                full_tank INTEGER NOT NULL DEFAULT 1,
-                missed_previous INTEGER NOT NULL DEFAULT 0,
-                station TEXT NOT NULL DEFAULT '',
-                notes TEXT NOT NULL DEFAULT ''
-            )
-            """.trimIndent()
-        )
-        db.execSQL(
-            """
-            CREATE TABLE services (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                vehicle_id INTEGER NOT NULL REFERENCES vehicles(id) ON DELETE CASCADE,
-                date INTEGER NOT NULL,
-                odometer REAL NOT NULL,
-                shop TEXT NOT NULL DEFAULT '',
-                notes TEXT NOT NULL DEFAULT ''
-            )
-            """.trimIndent()
-        )
-        db.execSQL(
-            """
-            CREATE TABLE service_items (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                service_id INTEGER NOT NULL REFERENCES services(id) ON DELETE CASCADE,
-                name TEXT NOT NULL,
-                cost REAL NOT NULL
-            )
-            """.trimIndent()
-        )
-        db.execSQL(
-            """
-            CREATE TABLE reminders (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                vehicle_id INTEGER NOT NULL REFERENCES vehicles(id) ON DELETE CASCADE,
-                title TEXT NOT NULL,
-                due_date INTEGER,
-                due_odometer REAL,
-                repeat_months INTEGER,
-                repeat_miles REAL,
-                notes TEXT NOT NULL DEFAULT ''
-            )
-            """.trimIndent()
-        )
-        db.execSQL(
-            """
-            CREATE TABLE documents (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                vehicle_id INTEGER NOT NULL REFERENCES vehicles(id) ON DELETE CASCADE,
-                service_id INTEGER REFERENCES services(id) ON DELETE CASCADE,
-                file_name TEXT NOT NULL,
-                display_name TEXT NOT NULL,
-                mime_type TEXT NOT NULL,
-                added_date INTEGER NOT NULL
-            )
-            """.trimIndent()
-        )
-        db.execSQL("CREATE INDEX idx_fuel_vehicle ON fuel(vehicle_id)")
-        db.execSQL("CREATE INDEX idx_services_vehicle ON services(vehicle_id)")
-        db.execSQL("CREATE INDEX idx_items_service ON service_items(service_id)")
-        db.execSQL("CREATE INDEX idx_reminders_vehicle ON reminders(vehicle_id)")
-        db.execSQL("CREATE INDEX idx_documents_vehicle ON documents(vehicle_id)")
+        Schema.V1.forEach { db.execSQL(it) }
+        onUpgrade(db, 1, VERSION)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        // Version 1 is the first schema. Future schema changes go here as ALTER TABLE steps.
+        if (oldVersion < 2) {
+            Schema.V2.forEach { db.execSQL(it) }
+            for (t in DefaultTypes.ALL) {
+                db.execSQL(
+                    "INSERT INTO item_types (kind, name, interval_miles, interval_amount, interval_unit, sort_order) " +
+                        "VALUES (?, ?, ?, ?, ?, ?)",
+                    arrayOf<Any?>(t.kind.name, t.name, t.intervalMiles, t.intervalAmount, t.intervalUnit?.name, t.sortOrder)
+                )
+            }
+            Schema.V2_LINK.forEach { db.execSQL(it) }
+        }
     }
 
     companion object {
         const val NAME = "garage.db"
-        const val VERSION = 1
+        const val VERSION = 2
 
         /** Child tables first, so deletes never trip a foreign key. */
         val TABLES_CHILD_FIRST = listOf(
-            "documents", "service_items", "reminders", "fuel", "services", "vehicles"
+            "documents", "service_items", "reminders", "fuel", "services", "expenses",
+            "specs", "odometer_readings", "vehicles", "stations", "item_types"
         )
     }
+}
+
+/** Plain SQL, kept separate so it can be tested outside Android. */
+object Schema {
+    val V1 = listOf(
+        """CREATE TABLE vehicles (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL,
+            year INTEGER,
+            make TEXT NOT NULL DEFAULT '',
+            model TEXT NOT NULL DEFAULT '',
+            plate TEXT NOT NULL DEFAULT '',
+            vin TEXT NOT NULL DEFAULT '',
+            notes TEXT NOT NULL DEFAULT ''
+        )""",
+        """CREATE TABLE fuel (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            vehicle_id INTEGER NOT NULL REFERENCES vehicles(id) ON DELETE CASCADE,
+            date INTEGER NOT NULL,
+            odometer REAL NOT NULL,
+            gallons REAL NOT NULL,
+            price REAL NOT NULL,
+            total REAL NOT NULL,
+            full_tank INTEGER NOT NULL DEFAULT 1,
+            missed_previous INTEGER NOT NULL DEFAULT 0,
+            station TEXT NOT NULL DEFAULT '',
+            notes TEXT NOT NULL DEFAULT ''
+        )""",
+        """CREATE TABLE services (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            vehicle_id INTEGER NOT NULL REFERENCES vehicles(id) ON DELETE CASCADE,
+            date INTEGER NOT NULL,
+            odometer REAL NOT NULL,
+            shop TEXT NOT NULL DEFAULT '',
+            notes TEXT NOT NULL DEFAULT ''
+        )""",
+        """CREATE TABLE service_items (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            service_id INTEGER NOT NULL REFERENCES services(id) ON DELETE CASCADE,
+            name TEXT NOT NULL,
+            cost REAL NOT NULL
+        )""",
+        """CREATE TABLE reminders (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            vehicle_id INTEGER NOT NULL REFERENCES vehicles(id) ON DELETE CASCADE,
+            title TEXT NOT NULL,
+            due_date INTEGER,
+            due_odometer REAL,
+            repeat_months INTEGER,
+            repeat_miles REAL,
+            notes TEXT NOT NULL DEFAULT ''
+        )""",
+        """CREATE TABLE documents (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            vehicle_id INTEGER NOT NULL REFERENCES vehicles(id) ON DELETE CASCADE,
+            service_id INTEGER REFERENCES services(id) ON DELETE CASCADE,
+            file_name TEXT NOT NULL,
+            display_name TEXT NOT NULL,
+            mime_type TEXT NOT NULL,
+            added_date INTEGER NOT NULL
+        )""",
+        "CREATE INDEX idx_fuel_vehicle ON fuel(vehicle_id)",
+        "CREATE INDEX idx_services_vehicle ON services(vehicle_id)",
+        "CREATE INDEX idx_items_service ON service_items(service_id)",
+        "CREATE INDEX idx_reminders_vehicle ON reminders(vehicle_id)",
+        "CREATE INDEX idx_documents_vehicle ON documents(vehicle_id)"
+    )
+
+    val V2 = listOf(
+        """CREATE TABLE item_types (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            kind TEXT NOT NULL,
+            name TEXT NOT NULL,
+            interval_miles REAL,
+            interval_amount INTEGER,
+            interval_unit TEXT,
+            sort_order INTEGER NOT NULL DEFAULT 0
+        )""",
+        """CREATE TABLE expenses (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            vehicle_id INTEGER NOT NULL REFERENCES vehicles(id) ON DELETE CASCADE,
+            date INTEGER NOT NULL,
+            odometer REAL,
+            type_id INTEGER,
+            category TEXT NOT NULL,
+            amount REAL NOT NULL,
+            notes TEXT NOT NULL DEFAULT ''
+        )""",
+        """CREATE TABLE specs (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            vehicle_id INTEGER NOT NULL REFERENCES vehicles(id) ON DELETE CASCADE,
+            section TEXT NOT NULL,
+            label TEXT NOT NULL,
+            value TEXT NOT NULL,
+            sort_order INTEGER NOT NULL DEFAULT 0
+        )""",
+        """CREATE TABLE stations (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT NOT NULL,
+            brand TEXT NOT NULL DEFAULT '',
+            address TEXT NOT NULL DEFAULT '',
+            latitude REAL,
+            longitude REAL,
+            osm_id TEXT NOT NULL DEFAULT ''
+        )""",
+        """CREATE TABLE odometer_readings (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            vehicle_id INTEGER NOT NULL REFERENCES vehicles(id) ON DELETE CASCADE,
+            date INTEGER NOT NULL,
+            odometer REAL NOT NULL
+        )""",
+        "ALTER TABLE fuel ADD COLUMN station_id INTEGER",
+        "ALTER TABLE service_items ADD COLUMN type_id INTEGER",
+        "ALTER TABLE reminders ADD COLUMN type_id INTEGER",
+        "ALTER TABLE reminders ADD COLUMN interval_amount INTEGER",
+        "ALTER TABLE reminders ADD COLUMN interval_unit TEXT",
+        "ALTER TABLE reminders ADD COLUMN last_done_date INTEGER",
+        "ALTER TABLE reminders ADD COLUMN last_done_odometer REAL",
+        "ALTER TABLE documents ADD COLUMN expense_id INTEGER REFERENCES expenses(id) ON DELETE CASCADE",
+        "CREATE INDEX idx_expenses_vehicle ON expenses(vehicle_id)",
+        "CREATE INDEX idx_specs_vehicle ON specs(vehicle_id)",
+        "CREATE INDEX idx_readings_vehicle ON odometer_readings(vehicle_id)",
+        // v1 repeat-by-months becomes a month interval.
+        "UPDATE reminders SET interval_amount = repeat_months, interval_unit = 'MONTH' WHERE repeat_months IS NOT NULL"
+    )
+
+    /** Runs after the default types are seeded: links existing records to types by name. */
+    val V2_LINK = listOf(
+        """UPDATE service_items SET type_id = (
+            SELECT t.id FROM item_types t WHERE t.kind = 'SERVICE' AND lower(t.name) = lower(trim(service_items.name))
+        )""",
+        """UPDATE reminders SET type_id = (
+            SELECT t.id FROM item_types t WHERE lower(t.name) = lower(trim(reminders.title)) ORDER BY t.kind DESC LIMIT 1
+        )"""
+    )
 }
 
 // ---- Cursor helpers ----

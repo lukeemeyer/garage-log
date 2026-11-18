@@ -95,7 +95,8 @@ class BackupWorker(context: Context, params: WorkerParameters) : Worker(context,
 }
 
 object AutoBackup {
-    private const val PREFIX = "garagelog-auto-"
+    private const val PREFIX = "glovebox-auto-"
+    private const val OLD_PREFIX = "garagelog-auto-"
     private const val KEEP = 10
     private val stamp = DateTimeFormatter.ofPattern("yyyyMMdd-HHmm")
 
@@ -146,7 +147,9 @@ object AutoBackup {
             while (c.moveToNext()) {
                 val id = c.getString(0) ?: continue
                 val name = c.getString(1) ?: continue
-                if (name.startsWith(PREFIX) && name.endsWith(".zip")) ours.add(id to name)
+                if ((name.startsWith(PREFIX) || name.startsWith(OLD_PREFIX)) && name.endsWith(".zip")) {
+                    ours.add(id to name.removePrefix(OLD_PREFIX).removePrefix(PREFIX))
+                }
             }
         }
         ours.sortBy { it.second }

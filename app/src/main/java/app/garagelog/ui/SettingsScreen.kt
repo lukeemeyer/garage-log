@@ -21,6 +21,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -48,9 +49,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
+import app.garagelog.BuildConfig
 import app.garagelog.Graph
 import app.garagelog.data.Backup
+import app.garagelog.data.CsvExport
 import app.garagelog.data.DocumentStore
+import app.garagelog.data.DrivvoImport
+import app.garagelog.data.ItemType
+import app.garagelog.data.Vehicle
 import app.garagelog.work.AutoBackup
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -71,6 +77,8 @@ fun SettingsScreen(nav: Navigator) {
     val settings = Graph.settings
     val scope = rememberCoroutineScope()
     val snackbar = remember { SnackbarHostState() }
+    val rev = repo.revision.intValue
+    val vehicles = remember(rev) { repo.vehicles() }
 
     var busy by remember { mutableStateOf(false) }
     var folderUri by remember { mutableStateOf(settings.backupFolderUri) }
@@ -79,15 +87,17 @@ fun SettingsScreen(nav: Navigator) {
     var lastAuto by remember { mutableLongStateOf(settings.lastAutoBackupMillis) }
     var lastError by remember { mutableStateOf(settings.lastAutoBackupError) }
     var restoreUri by remember { mutableStateOf<Uri?>(null) }
+    var defaultVehicle by remember { mutableLongStateOf(settings.defaultVehicleId) }
+    var startTab by remember { mutableIntStateOf(settings.startTab) }
+    var detectStation by remember { mutableStateOf(settings.detectStation) }
+    var drivvo by remember { mutableStateOf<DrivvoImport.Parsed?>(null) }
     val folderName = remember(folderUri) { folderUri?.let { folderDisplayName(context, Uri.parse(it)) } }
 
     fun report(message: String) {
         scope.launch { snackbar.showSnackbar(message) }
     }
 
-    val saveAsLauncher = rememberLauncherForActivityResult(
-        ActivityResultContracts.CreateDocument("application/zip")
-    ) { uri: Uri? ->
+    val saveAsLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri: Uri? ->
         if (uri != null) {
             busy = true
             scope.launch {
@@ -98,8 +108,23 @@ fun SettingsScreen(nav: Navigator) {
                     }
                 }
                 busy = false
-                result.onSuccess { report("Backed up $it.") }
-                    .onFailure { report("Backup failed: ${it.message}") }
+                result.onSuccess { report("Backed up $it.") }.onFailure { report("Backup failed: ${it.message}") }
+            }
+        }
+    }
+
+    val csvLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri: Uri? ->
+        if (uri != null) {
+            busy = true
+            scope.launch {
+                val result = withContext(Dispatchers.IO) {
+                    runCatching {
+                        context.contentResolver.openOutputStream(uri)?.use { CsvExport.write(repo, it) }
+                            ?: throw IllegalStateException("Couldn't open that location.")
+                    }
+                }
+                busy = false
+                result.onSuccess { report("Exported $it rows.") }.onFailure { report("Export failed: ${it.message}") }
             }
         }
     }
@@ -122,6 +147,25 @@ fun SettingsScreen(nav: Navigator) {
         if (uri != null) restoreUri = uri
     }
 
+    val drivvoLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri: Uri? ->
+        if (uri != null) {
+            busy = true
+            scope.launch {
+                val result = withContext(Dispatchers.IO) {
+                    runCatching {
+                        val text = context.contentResolver.openInputStream(uri)?.use { it.readBytes().toString(Charsets.UTF_8) }
+                            ?: throw IllegalStateException("Couldn't open that file.")
+                        DrivvoImport.parse(text)
+                    }
+                }
+                busy = false
+                result.onSuccess { p ->
+                    if (p.isEmpty) report("Nothing to import. Is that Drivvo's \"Export to CSV\" file?") else drivvo = p
+                }.onFailure { report("Couldn't read that file: ${it.message}") }
+            }
+        }
+    }
+
     fun shareBackup() {
         busy = true
         scope.launch {
@@ -131,7 +175,7 @@ fun SettingsScreen(nav: Navigator) {
                         deleteRecursively()
                         mkdirs()
                     }
-                    val file = File(dir, "garagelog-backup-${LocalDate.now()}.zip")
+                    val file = File(dir, "glovebox-backup-${LocalDate.now()}.zip")
                     file.outputStream().use { Backup.write(repo, it) }
                     file
                 }
@@ -142,7 +186,7 @@ fun SettingsScreen(nav: Navigator) {
                 val send = Intent(Intent.ACTION_SEND).apply {
                     type = "application/zip"
                     putExtra(Intent.EXTRA_STREAM, uri)
-                    clipData = ClipData.newRawUri("Garage Log backup", uri)
+                    clipData = ClipData.newRawUri("Glovebox backup", uri)
                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 }
                 context.startActivity(Intent.createChooser(send, "Send backup to…"))
@@ -171,47 +215,71 @@ fun SettingsScreen(nav: Navigator) {
                 .padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            SectionTitle("Your data")
-            Text(
-                "Everything in Garage Log is stored only on this phone. The app has no internet " +
-                    "permission, so nothing leaves the phone unless you back it up or share it.",
-                style = MaterialTheme.typography.bodyMedium
+            // ---- Start-up ----
+            SectionTitle("When the app opens")
+            val vehicleOptions: List<Vehicle?> = listOf<Vehicle?>(null) + vehicles
+            DropdownField(
+                label = "Default vehicle",
+                options = vehicleOptions,
+                selected = vehicles.firstOrNull { it.id == defaultVehicle },
+                optionLabel = { it?.name ?: "None" },
+                onSelect = {
+                    defaultVehicle = it?.id ?: 0L
+                    settings.defaultVehicleId = defaultVehicle
+                }
             )
+            DropdownField(
+                label = "Open to",
+                options = listOf(-1) + Tabs.TITLES.indices.toList(),
+                selected = startTab,
+                optionLabel = { if (it < 0) "Vehicle list" else "${Tabs.TITLES[it]} tab" },
+                onSelect = {
+                    startTab = it
+                    settings.startTab = it
+                }
+            )
+            SubText(
+                "With only one vehicle, it's used automatically. The app icon's long-press shortcuts " +
+                    "(Log fill-up, service, expense) use the default vehicle too."
+            )
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Recognise the gas station", style = MaterialTheme.typography.bodyLarge)
+                    SubText("Uses your location when you start a fill-up. Stays on this phone.")
+                }
+                Switch(checked = detectStation, onCheckedChange = {
+                    detectStation = it
+                    settings.detectStation = it
+                })
+            }
 
+            // ---- Types ----
+            SectionTitle("Service & expense types")
+            SubText("Add things like \"PTU fluid\", remove ones you don't use, and set default intervals.")
+            OutlinedButton(onClick = { nav.go(Screen.Types) }, modifier = Modifier.fillMaxWidth()) { Text("Manage types") }
+
+            // ---- Backups ----
             SectionTitle("Back up now")
-            Text(
-                "A backup is one .zip file holding all your records (as readable JSON) and documents.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            SubText("A backup is one .zip file holding all your records (as readable JSON) and documents.")
             Button(
-                onClick = { saveAsLauncher.launch("garagelog-backup-${LocalDate.now()}.zip") },
+                onClick = { saveAsLauncher.launch("glovebox-backup-${LocalDate.now()}.zip") },
                 enabled = !busy,
                 modifier = Modifier.fillMaxWidth()
             ) { Text("Save a backup to…") }
-            OutlinedButton(
-                onClick = { shareBackup() },
-                enabled = !busy,
-                modifier = Modifier.fillMaxWidth()
-            ) { Text("Share a backup (e.g. to Proton Drive)") }
+            OutlinedButton(onClick = { shareBackup() }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+                Text("Share a backup (e.g. to Proton Drive)")
+            }
 
             SectionTitle("Automatic backups")
-            Text(
-                "Pick a folder and Garage Log puts a fresh backup in it on a schedule, keeping the newest 10. " +
+            SubText(
+                "Pick a folder and Glovebox puts a fresh backup in it on a schedule, keeping the newest 10. " +
                     "If your cloud app shows up in the folder picker, choose it there; otherwise pick a " +
-                    "phone folder that gets synced.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                    "phone folder that gets synced."
             )
-            OutlinedButton(
-                onClick = { folderLauncher.launch(null) },
-                enabled = !busy,
-                modifier = Modifier.fillMaxWidth()
-            ) { Text(if (folderName == null) "Choose backup folder" else "Folder: $folderName") }
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
+            OutlinedButton(onClick = { folderLauncher.launch(null) }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+                Text(if (folderName == null) "Choose backup folder" else "Folder: $folderName")
+            }
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text("Automatic backups", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
                 Switch(
                     checked = auto && folderUri != null,
@@ -223,43 +291,25 @@ fun SettingsScreen(nav: Navigator) {
                 )
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(
-                    selected = interval == 1,
-                    onClick = {
-                        interval = 1
-                        settings.backupIntervalDays = 1
-                    },
-                    label = { Text("Daily") }
-                )
-                FilterChip(
-                    selected = interval == 7,
-                    onClick = {
-                        interval = 7
-                        settings.backupIntervalDays = 7
-                    },
-                    label = { Text("Weekly") }
-                )
+                FilterChip(selected = interval == 1, onClick = {
+                    interval = 1
+                    settings.backupIntervalDays = 1
+                }, label = { Text("Daily") })
+                FilterChip(selected = interval == 7, onClick = {
+                    interval = 7
+                    settings.backupIntervalDays = 7
+                }, label = { Text("Weekly") })
             }
-            val lastText = if (lastAuto == 0L) {
-                "never"
-            } else {
-                Instant.ofEpochMilli(lastAuto).atZone(ZoneId.systemDefault()).format(stampFmt)
-            }
-            Text("Last automatic backup: $lastText", style = MaterialTheme.typography.bodySmall)
+            val lastText = if (lastAuto == 0L) "never" else Instant.ofEpochMilli(lastAuto).atZone(ZoneId.systemDefault()).format(stampFmt)
+            SubText("Last automatic backup: $lastText")
             lastError?.let {
-                Text(
-                    "Last attempt failed: $it",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error
-                )
+                Text("Last attempt failed: $it", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
             }
             TextButton(
                 onClick = {
                     busy = true
                     scope.launch {
-                        val err = withContext(Dispatchers.IO) {
-                            AutoBackup.run(context.applicationContext, force = true)
-                        }
+                        val err = withContext(Dispatchers.IO) { AutoBackup.run(context.applicationContext, force = true) }
                         busy = false
                         lastAuto = settings.lastAutoBackupMillis
                         lastError = settings.lastAutoBackupError
@@ -270,31 +320,41 @@ fun SettingsScreen(nav: Navigator) {
             ) { Text("Back up to the folder now") }
 
             SectionTitle("Restore")
-            Text(
-                "Replace everything in the app with a backup file — on a new phone or after reinstalling.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            SubText("Replace everything in the app with a backup file — on a new phone or after reinstalling. Garage Log backups work too.")
             OutlinedButton(
-                onClick = {
-                    restoreLauncher.launch(
-                        arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream", "*/*")
-                    )
-                },
+                onClick = { restoreLauncher.launch(arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream", "*/*")) },
                 enabled = !busy,
                 modifier = Modifier.fillMaxWidth()
             ) { Text("Restore from a backup…") }
 
-            if (busy) {
-                Text("Working…", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
-            }
+            // ---- Import / export ----
+            SectionTitle("Import from Drivvo")
+            SubText(
+                "In Drivvo, use Export to CSV (a Pro feature) for each vehicle, then pick the file here. " +
+                    "Fill-ups, services, expenses and odometer readings come across; photos don't."
+            )
+            OutlinedButton(
+                onClick = { drivvoLauncher.launch(arrayOf("text/csv", "text/comma-separated-values", "text/plain", "application/octet-stream", "*/*")) },
+                enabled = !busy,
+                modifier = Modifier.fillMaxWidth()
+            ) { Text("Import a Drivvo CSV…") }
+
+            SectionTitle("Export spreadsheets")
+            SubText("Fuel, services, expenses, odometer and specs as CSV files (opens in Excel, LibreOffice, Sheets).")
+            OutlinedButton(
+                onClick = { csvLauncher.launch("glovebox-export-${LocalDate.now()}.zip") },
+                enabled = !busy,
+                modifier = Modifier.fillMaxWidth()
+            ) { Text("Export CSV files…") }
+
+            if (busy) Text("Working…", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
 
             SectionTitle("About")
-            Text(
-                "Garage Log 1.0 — your own fuel and service log.",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+            SubText(
+                "Glovebox ${BuildConfig.VERSION_NAME}. Your records stay on this phone. The internet is used only when " +
+                    "you open the station map or look up a VIN; everything else works offline."
             )
+            SubText("Map data © OpenStreetMap contributors. VIN data from NHTSA's vPIC database.")
             Spacer(Modifier.height(32.dp))
         }
     }
@@ -302,8 +362,7 @@ fun SettingsScreen(nav: Navigator) {
     restoreUri?.let { uri ->
         ConfirmDialog(
             title = "Restore this backup?",
-            text = "Everything currently in Garage Log will be replaced by what's in the backup. " +
-                "This can't be undone.",
+            text = "Everything currently in Glovebox will be replaced by what's in the backup. This can't be undone.",
             confirmLabel = "Restore",
             onConfirm = {
                 restoreUri = null
@@ -311,19 +370,91 @@ fun SettingsScreen(nav: Navigator) {
                 scope.launch {
                     val result = withContext(Dispatchers.IO) {
                         runCatching {
-                            context.contentResolver.openInputStream(uri)?.use {
-                                Backup.restore(repo, it, context.cacheDir)
-                            } ?: throw IllegalStateException("Couldn't open that file.")
+                            context.contentResolver.openInputStream(uri)?.use { Backup.restore(repo, it, context.cacheDir) }
+                                ?: throw IllegalStateException("Couldn't open that file.")
                         }
                     }
                     busy = false
-                    result.onSuccess { report("Restored $it.") }
-                        .onFailure { report("Restore failed: ${it.message}") }
+                    result.onSuccess { report("Restored $it.") }.onFailure { report("Restore failed: ${it.message}") }
                 }
             },
             onDismiss = { restoreUri = null }
         )
     }
+
+    drivvo?.let { parsed ->
+        DrivvoImportDialog(
+            parsed = parsed,
+            vehicles = vehicles,
+            onDone = { message ->
+                drivvo = null
+                report(message)
+            },
+            onDismiss = { drivvo = null }
+        )
+    }
+}
+
+@Composable
+private fun DrivvoImportDialog(
+    parsed: DrivvoImport.Parsed,
+    vehicles: List<Vehicle>,
+    onDone: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val repo = Graph.repo
+    val options: List<Vehicle?> = vehicles + listOf<Vehicle?>(null)
+    var target by remember { mutableStateOf(vehicles.firstOrNull()) }
+    var newName by remember { mutableStateOf("") }
+    var addReminders by remember { mutableStateOf(true) }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Import from Drivvo") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Found $parsed.")
+                if (parsed.skippedRows > 0) SubText("${parsed.skippedRows} rows couldn't be read and will be skipped.")
+                error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                DropdownField(
+                    label = "Into",
+                    options = options,
+                    selected = target,
+                    optionLabel = { it?.name ?: "A new vehicle" },
+                    onSelect = { target = it }
+                )
+                if (target == null) PlainField(newName, { newName = it }, "New vehicle name")
+                CheckRow(addReminders, { addReminders = it }, "Set up the usual reminders", "Counted from the history you're importing.")
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = click@{
+                val chosen = target
+                val vid = if (chosen != null) {
+                    chosen.id
+                } else {
+                    if (newName.isBlank()) {
+                        error = "Name the new vehicle."
+                        return@click
+                    }
+                    repo.saveVehicle(Vehicle(name = newName.trim()))
+                }
+                val known = repo.allTypes().toMutableList()
+                val (fuel, services, rest) = DrivvoImport.toRecords(parsed, vid) { kind, name ->
+                    known.firstOrNull { it.kind == kind && it.name.equals(name.trim(), ignoreCase = true) }?.id
+                        ?: repo.saveType(ItemType(kind = kind, name = name.trim())).also { id ->
+                            known.add(ItemType(id = id, kind = kind, name = name.trim()))
+                        }
+                }
+                repo.importRecords(fuel, services, rest.first, rest.second)
+                repo.refreshRemindersFromHistory(vid)
+                if (addReminders) repo.addDefaultReminders(vid)
+                onDone("Imported $parsed.")
+            }) { Text("Import") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }
+    )
 }
 
 /** Takes long-term permission on the folder. Returns an error message, or null on success. */
@@ -350,9 +481,8 @@ private fun useBackupFolder(context: Context, uri: Uri): String? {
 
 private fun folderDisplayName(context: Context, tree: Uri): String = try {
     val doc = DocumentsContract.buildDocumentUriUsingTree(tree, DocumentsContract.getTreeDocumentId(tree))
-    context.contentResolver.query(
-        doc, arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME), null, null, null
-    )?.use { c -> if (c.moveToFirst()) c.getString(0) else null } ?: "Chosen folder"
+    context.contentResolver.query(doc, arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME), null, null, null)
+        ?.use { c -> if (c.moveToFirst()) c.getString(0) else null } ?: "Chosen folder"
 } catch (e: Exception) {
     "Chosen folder (can't reach it right now)"
 }

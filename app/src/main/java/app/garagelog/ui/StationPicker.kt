@@ -1,0 +1,355 @@
+@file:OptIn(ExperimentalMaterial3Api::class)
+
+package app.garagelog.ui
+
+import android.location.Location
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.core.content.ContextCompat
+import app.garagelog.Graph
+import app.garagelog.R
+import app.garagelog.data.Station
+import app.garagelog.data.distanceTo
+import app.garagelog.net.Locator
+import app.garagelog.net.StationSearch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.osmdroid.tileprovider.tilesource.TileSourceFactory
+import org.osmdroid.util.GeoPoint
+import org.osmdroid.views.CustomZoomButtonsController
+import org.osmdroid.views.MapView
+import org.osmdroid.views.overlay.CopyrightOverlay
+import org.osmdroid.views.overlay.Marker
+import java.util.Locale
+
+private fun distanceText(meters: Double): String =
+    if (meters < 160) "${meters.toInt()} m" else String.format(Locale.US, "%.1f mi", meters / 1609.344)
+
+/**
+ * Choose a station: one you've saved before (works offline), or pick one on the map
+ * (needs internet for the map and the station list).
+ */
+@Composable
+fun StationPickerDialog(
+    here: Location?,
+    onPick: (Station) -> Unit,
+    onLocation: (Location) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val repo = Graph.repo
+    val context = LocalContext.current
+    val rev = repo.revision.intValue
+    var location by remember { mutableStateOf(here) }
+    var hasPermission by remember { mutableStateOf(Locator.hasPermission(context)) }
+    var showMap by remember { mutableStateOf(repo.stations().isEmpty()) }
+    var toDelete by remember { mutableStateOf<Station?>(null) }
+    val askLocation = rememberLocationPermission { hasPermission = it }
+
+    LaunchedEffect(hasPermission) {
+        if (location == null && hasPermission) {
+            Locator.current(context, 8_000)?.let {
+                location = it
+                onLocation(it)
+            }
+        }
+    }
+
+    val saved = remember(rev, location) {
+        val loc = location
+        val all = repo.stations()
+        if (loc == null) all.map { it to null } else {
+            all.map { it to distanceTo(it, loc.latitude, loc.longitude) }
+                .sortedBy { it.second ?: Double.MAX_VALUE }
+        }
+    }
+
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        if (showMap) {
+            MapPicker(
+                location = location,
+                hasPermission = hasPermission,
+                askLocation = askLocation,
+                onBack = { if (saved.isEmpty()) onDismiss() else showMap = false },
+                onPick = onPick
+            )
+        } else {
+            Scaffold(
+                topBar = {
+                    TopAppBar(
+                        title = { Text("Pick a station") },
+                        navigationIcon = {
+                            IconButton(onClick = onDismiss) { Icon(Icons.Filled.Close, contentDescription = "Close") }
+                        }
+                    )
+                }
+            ) { padding ->
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(padding),
+                    contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 32.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    item {
+                        Button(onClick = { showMap = true }, modifier = Modifier.fillMaxWidth()) {
+                            Text("Find it on the map")
+                        }
+                        SubText("The map needs an internet connection. Stations you've saved below work offline.")
+                    }
+                    if (!hasPermission) {
+                        item { TextButton(onClick = askLocation) { Text("Use my location to sort by distance") } }
+                    }
+                    item { SectionTitle("Your stations") }
+                    items(saved, key = { it.first.id }) { (s, dist) ->
+                        Card(
+                            Modifier
+                                .fillMaxWidth()
+                                .clickable { onPick(s) }
+                        ) {
+                            Row(Modifier.padding(start = 12.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(s.name, style = MaterialTheme.typography.titleMedium)
+                                    val sub = listOfNotNull(
+                                        dist?.let { distanceText(it) },
+                                        s.address.ifBlank { null },
+                                        s.brand.takeIf { it.isNotBlank() && !it.equals(s.name, ignoreCase = true) }
+                                    ).joinToString(" · ")
+                                    if (sub.isNotBlank()) SubText(sub)
+                                }
+                                IconButton(onClick = { toDelete = s }) {
+                                    Icon(Icons.Filled.Delete, contentDescription = "Forget ${s.name}")
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    toDelete?.let { s ->
+        ConfirmDialog(
+            title = "Forget ${s.name}?",
+            text = "Past fill-ups keep the station name; it just won't be suggested any more.",
+            confirmLabel = "Forget",
+            onConfirm = {
+                repo.deleteStation(s.id)
+                toDelete = null
+            },
+            onDismiss = { toDelete = null }
+        )
+    }
+}
+
+@Composable
+private fun MapPicker(
+    location: Location?,
+    hasPermission: Boolean,
+    askLocation: () -> Unit,
+    onBack: () -> Unit,
+    onPick: (Station) -> Unit
+) {
+    val repo = Graph.repo
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var results by remember { mutableStateOf<List<StationSearch.Found>>(emptyList()) }
+    var selected by remember { mutableStateOf<StationSearch.Found?>(null) }
+    var status by remember { mutableStateOf<String?>(null) }
+    var searching by remember { mutableStateOf(false) }
+    val stationMarkers = remember { mutableListOf<Marker>() }
+
+    val mapView = remember {
+        MapView(context).apply {
+            setTileSource(TileSourceFactory.MAPNIK)
+            setMultiTouchControls(true)
+            zoomController.setVisibility(CustomZoomButtonsController.Visibility.SHOW_AND_FADEOUT)
+            minZoomLevel = 4.0
+            maxZoomLevel = 19.0
+            overlays.add(CopyrightOverlay(context))
+            if (location != null) {
+                controller.setZoom(15.5)
+                controller.setCenter(GeoPoint(location.latitude, location.longitude))
+            } else {
+                controller.setZoom(4.0)
+                controller.setCenter(GeoPoint(39.5, -98.35))
+            }
+        }
+    }
+
+    DisposableEffect(Unit) {
+        mapView.onResume()
+        onDispose {
+            mapView.onPause()
+            mapView.onDetach()
+        }
+    }
+
+    fun search() {
+        val center = mapView.mapCenter
+        if (mapView.zoomLevelDouble < 11.0) {
+            status = "Zoom in closer to your area, then tap Search this area."
+            return
+        }
+        searching = true
+        status = "Looking for gas stations…"
+        scope.launch {
+            val r = withContext(Dispatchers.IO) { runCatching { StationSearch.near(center.latitude, center.longitude) } }
+            searching = false
+            r.onSuccess { found ->
+                results = found
+                status = if (found.isEmpty()) "No stations found here. Move the map and tap Search this area." else "Tap your station."
+            }.onFailure {
+                status = "Couldn't load stations (${it.message ?: "no connection"}). Check your connection and try again."
+            }
+        }
+    }
+
+    // Show where you are.
+    LaunchedEffect(location) {
+        val loc = location ?: return@LaunchedEffect
+        val me = Marker(mapView).apply {
+            position = GeoPoint(loc.latitude, loc.longitude)
+            icon = ContextCompat.getDrawable(context, R.drawable.ic_my_location)
+            setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_CENTER)
+            title = "You are here"
+            setInfoWindow(null)
+        }
+        mapView.overlays.add(me)
+        mapView.controller.animateTo(GeoPoint(loc.latitude, loc.longitude))
+        mapView.invalidate()
+    }
+
+    // First search once the map is in place.
+    LaunchedEffect(Unit) {
+        if (location != null) search() else status = "Move the map to your area and tap Search this area."
+    }
+
+    // Station markers.
+    LaunchedEffect(results) {
+        mapView.overlays.removeAll(stationMarkers)
+        stationMarkers.clear()
+        for (f in results) {
+            val m = Marker(mapView).apply {
+                position = GeoPoint(f.lat, f.lon)
+                title = f.name
+                subDescription = f.address
+                setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
+                setInfoWindow(null)
+                setOnMarkerClickListener { _, _ ->
+                    selected = f
+                    true
+                }
+            }
+            stationMarkers.add(m)
+        }
+        mapView.overlays.addAll(stationMarkers)
+        mapView.invalidate()
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text("Nearby stations") },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+                    }
+                }
+            )
+        }
+    ) { padding ->
+        Box(
+            Modifier
+                .fillMaxSize()
+                .padding(padding)
+        ) {
+            AndroidView(factory = { mapView }, modifier = Modifier.fillMaxSize())
+
+            Column(
+                Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(8.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                FilledTonalButton(onClick = { search() }, enabled = !searching) {
+                    Text(if (searching) "Searching…" else "Search this area")
+                }
+                if (!hasPermission) {
+                    FilledTonalButton(onClick = askLocation) { Text("Show my location") }
+                }
+            }
+
+            Card(
+                Modifier
+                    .align(Alignment.BottomCenter)
+                    .fillMaxWidth()
+                    .padding(12.dp)
+            ) {
+                val s = selected
+                Column(Modifier.padding(12.dp)) {
+                    if (s == null) {
+                        Text(status ?: "Tap your station on the map.", style = MaterialTheme.typography.bodyMedium)
+                    } else {
+                        Text(s.name, style = MaterialTheme.typography.titleMedium)
+                        val sub = listOfNotNull(
+                            s.address.ifBlank { null },
+                            s.brand.takeIf { it.isNotBlank() && !it.equals(s.name, ignoreCase = true) },
+                            location?.let { distanceText(app.garagelog.data.distanceMeters(it.latitude, it.longitude, s.lat, s.lon)) }
+                        ).joinToString(" · ")
+                        if (sub.isNotBlank()) SubText(sub)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(onClick = {
+                                val id = repo.saveStation(
+                                    Station(name = s.name, brand = s.brand, address = s.address, latitude = s.lat, longitude = s.lon, osmId = s.osmId)
+                                )
+                                repo.station(id)?.let(onPick)
+                            }) { Text("Use this station") }
+                            TextButton(onClick = { selected = null }) { Text("Cancel") }
+                        }
+                    }
+                    SubText("Map data © OpenStreetMap contributors")
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,198 @@
+package app.garagelog.net
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.content.Context
+import android.content.pm.PackageManager
+import android.location.Location
+import android.location.LocationListener
+import android.location.LocationManager
+import android.os.Build
+import android.os.Bundle
+import android.os.Looper
+import androidx.core.content.ContextCompat
+import app.garagelog.BuildConfig
+import app.garagelog.data.Spec
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
+import java.util.Locale
+import kotlin.coroutines.resume
+
+/**
+ * The only parts of Glovebox that use the internet, and only when you ask:
+ * VIN lookup (NHTSA) and finding gas stations on the map (OpenStreetMap).
+ * Everything else works without a connection.
+ */
+object Http {
+    val USER_AGENT = "Glovebox/${BuildConfig.VERSION_NAME} (personal Android app)"
+
+    /** Blocking: call off the main thread. */
+    fun get(url: String): String = request(url, null)
+
+    /** Blocking: call off the main thread. */
+    fun postForm(url: String, form: Map<String, String>): String =
+        request(url, form.entries.joinToString("&") { "${it.key}=${URLEncoder.encode(it.value, "UTF-8")}" })
+
+    private fun request(url: String, body: String?): String {
+        val conn = URL(url).openConnection() as HttpURLConnection
+        try {
+            conn.connectTimeout = 15_000
+            conn.readTimeout = 30_000
+            conn.setRequestProperty("User-Agent", USER_AGENT)
+            conn.setRequestProperty("Accept", "application/json")
+            if (body != null) {
+                conn.requestMethod = "POST"
+                conn.doOutput = true
+                conn.setRequestProperty("Content-Type", "application/x-www-form-urlencoded; charset=utf-8")
+                conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+            }
+            val code = conn.responseCode
+            if (code !in 200..299) throw IllegalStateException("The server answered with error $code.")
+            return conn.inputStream.bufferedReader().use { it.readText() }
+        } finally {
+            conn.disconnect()
+        }
+    }
+}
+
+/** Decodes a VIN with the free US government (NHTSA vPIC) database. */
+object VinDecoder {
+    data class Result(
+        val year: Int?,
+        val make: String,
+        val model: String,
+        val specs: List<Spec>,
+        val note: String?
+    )
+
+    /** Blocking: call off the main thread. */
+    fun decode(vin: String): Result {
+        val clean = vin.trim().uppercase(Locale.US)
+        require(clean.length == 17) { "A VIN is 17 characters long." }
+        val json = JSONObject(Http.get("https://vpic.nhtsa.dot.gov/api/vehicles/DecodeVinValues/$clean?format=json"))
+        val r = json.getJSONArray("Results").getJSONObject(0)
+        fun v(key: String): String = r.optString(key, "").trim().let { if (it == "null" || it == "Not Applicable") "" else it }
+
+        val displacement = v("DisplacementL").toDoubleOrNull()?.let { String.format(Locale.US, "%.1fL", it) }.orEmpty()
+        val cyl = v("EngineCylinders").let { if (it.isNotBlank()) "$it-cyl" else "" }
+        val config = v("EngineConfiguration").let { cfg ->
+            when {
+                cfg.startsWith("V", ignoreCase = true) && v("EngineCylinders").isNotBlank() -> "V" + v("EngineCylinders")
+                else -> ""
+            }
+        }
+        val engine = listOf(displacement, config.ifBlank { cyl }, v("EngineModel"))
+            .filter { it.isNotBlank() }.joinToString(" ")
+        val hp = v("EngineHP").let { if (it.isNotBlank()) "$it hp" else "" }
+
+        val specs = listOf(
+            "Engine" to "Engine" to listOf(engine, hp).filter { it.isNotBlank() }.joinToString(", "),
+            "Fluids" to "Fuel type" to v("FuelTypePrimary"),
+            "Vehicle" to "Trim" to listOf(v("Trim"), v("Series")).filter { it.isNotBlank() }.distinct().joinToString(" "),
+            "Vehicle" to "Drivetrain" to v("DriveType"),
+            "Vehicle" to "Transmission" to listOf(v("TransmissionSpeeds").let { if (it.isNotBlank()) "$it-speed" else "" }, v("TransmissionStyle"))
+                .filter { it.isNotBlank() }.joinToString(" "),
+            "Vehicle" to "Body style" to listOf(v("BodyClass"), v("BodyCabType")).filter { it.isNotBlank() }.joinToString(", ")
+        ).filter { it.second.isNotBlank() }.map { (key, value) ->
+            Spec(vehicleId = 0, section = key.first, label = key.second, value = value)
+        }
+
+        val errorCode = v("ErrorCode")
+        val note = if (errorCode.isNotBlank() && errorCode != "0") v("ErrorText").ifBlank { null } else null
+        return Result(
+            year = v("ModelYear").toIntOrNull(),
+            make = v("Make").lowercase(Locale.US).replaceFirstChar { it.titlecase(Locale.US) },
+            model = v("Model"),
+            specs = specs,
+            note = note
+        )
+    }
+}
+
+/** Gas stations near a point, from OpenStreetMap (Overpass API). */
+object StationSearch {
+    data class Found(
+        val osmId: String,
+        val name: String,
+        val brand: String,
+        val address: String,
+        val lat: Double,
+        val lon: Double
+    )
+
+    /** Blocking: call off the main thread. */
+    fun near(lat: Double, lon: Double, radiusMeters: Int = 3000): List<Found> {
+        val query = String.format(
+            Locale.US,
+            "[out:json][timeout:20];nwr[\"amenity\"=\"fuel\"](around:%d,%.6f,%.6f);out center tags 80;",
+            radiusMeters, lat, lon
+        )
+        val json = JSONObject(Http.postForm("https://overpass-api.de/api/interpreter", mapOf("data" to query)))
+        val elements = json.optJSONArray("elements") ?: return emptyList()
+        val out = mutableListOf<Found>()
+        for (i in 0 until elements.length()) {
+            val e = elements.getJSONObject(i)
+            val tags = e.optJSONObject("tags") ?: JSONObject()
+            val center = e.optJSONObject("center")
+            val pLat = if (e.has("lat")) e.getDouble("lat") else center?.optDouble("lat") ?: continue
+            val pLon = if (e.has("lon")) e.getDouble("lon") else center?.optDouble("lon") ?: continue
+            val brand = tags.optString("brand", "")
+            val name = tags.optString("name", "").ifBlank { brand }.ifBlank { "Gas station" }
+            val street = listOf(tags.optString("addr:housenumber", ""), tags.optString("addr:street", ""))
+                .filter { it.isNotBlank() }.joinToString(" ")
+            val address = listOf(street, tags.optString("addr:city", "")).filter { it.isNotBlank() }.joinToString(", ")
+            out.add(Found("${e.optString("type")}/${e.optLong("id")}", name, brand, address, pLat, pLon))
+        }
+        return out
+    }
+}
+
+/** Current location from the phone's own GPS / network location; no Google services needed. */
+object Locator {
+    fun hasPermission(context: Context): Boolean =
+        ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+
+    /** A fresh fix if one arrives within [timeoutMs], otherwise the last known location. */
+    @SuppressLint("MissingPermission")
+    suspend fun current(context: Context, timeoutMs: Long = 10_000): Location? {
+        if (!hasPermission(context)) return null
+        val lm = context.getSystemService(LocationManager::class.java) ?: return null
+        val providers = buildList {
+            if (Build.VERSION.SDK_INT >= 31 && lm.isProviderEnabled(LocationManager.FUSED_PROVIDER)) add(LocationManager.FUSED_PROVIDER)
+            if (lm.isProviderEnabled(LocationManager.GPS_PROVIDER)) add(LocationManager.GPS_PROVIDER)
+            if (lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) add(LocationManager.NETWORK_PROVIDER)
+        }
+        if (providers.isEmpty()) return null
+        val lastKnown = providers.mapNotNull { runCatching { lm.getLastKnownLocation(it) }.getOrNull() }
+            .maxByOrNull { it.time }
+        val fresh = withTimeoutOrNull(timeoutMs) { singleFix(lm, providers.first()) }
+        return fresh ?: lastKnown
+    }
+
+    @SuppressLint("MissingPermission")
+    private suspend fun singleFix(lm: LocationManager, provider: String): Location? =
+        suspendCancellableCoroutine { cont ->
+            val listener = object : LocationListener {
+                override fun onLocationChanged(location: Location) {
+                    lm.removeUpdates(this)
+                    if (cont.isActive) cont.resume(location)
+                }
+
+                @Deprecated("Deprecated in Java")
+                override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) = Unit
+                override fun onProviderEnabled(provider: String) = Unit
+                override fun onProviderDisabled(provider: String) = Unit
+            }
+            try {
+                lm.requestLocationUpdates(provider, 0L, 0f, listener, Looper.getMainLooper())
+            } catch (e: Exception) {
+                if (cont.isActive) cont.resume(null)
+            }
+            cont.invokeOnCancellation { lm.removeUpdates(listener) }
+        }
+}

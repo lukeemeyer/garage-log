@@ -4,12 +4,16 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Fuel drop -->
+    <!-- Dashboard edge -->
     <path
         android:fillColor="#FFFFFF"
-        android:pathData="M54,30 C54,30 37,50 37,62 A17,17 0 0,0 71,62 C71,50 54,30 54,30 Z" />
-    <!-- Inner highlight -->
+        android:pathData="M26,33 L82,33 Q84,33 84,35 L84,36 Q84,38 82,38 L26,38 Q24,38 24,36 L24,35 Q24,33 26,33 Z" />
+    <!-- Glovebox door -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M32,42 L76,42 Q80,42 79,46 L76,70 Q75.5,74 71.5,74 L36.5,74 Q32.5,74 32,70 L29,46 Q28,42 32,42 Z" />
+    <!-- Latch -->
     <path
         android:fillColor="#1F5F5B"
-        android:pathData="M46,62 A8,8 0 0,0 54,70 L54,74 A12,12 0 0,1 42,62 Z" />
+        android:pathData="M47,47 L61,47 Q63,47 63,49 L63,50 Q63,52 61,52 L47,52 Q45,52 45,50 L45,49 Q45,47 47,47 Z" />
 </vector>
