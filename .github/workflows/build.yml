@@ -1,0 +1,56 @@
+name: Build APK
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+
+      - name: Prepare signing key
+        env:
+          KEYSTORE_B64: ${{ secrets.GARAGELOG_KEYSTORE_B64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.GARAGELOG_KEYSTORE_PASSWORD }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ] && [ -n "$KEYSTORE_PASSWORD" ]; then
+            printf '%s' "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/garagelog.jks"
+            echo "GARAGELOG_KEYSTORE_PATH=$RUNNER_TEMP/garagelog.jks" >> "$GITHUB_ENV"
+            echo "SIGNED=true" >> "$GITHUB_ENV"
+          else
+            echo "::warning::Signing key secrets aren't set yet. This run only checks that the app compiles; no APK is published."
+            echo "SIGNED=false" >> "$GITHUB_ENV"
+          fi
+
+      - name: Build
+        env:
+          GARAGELOG_KEYSTORE_PASSWORD: ${{ secrets.GARAGELOG_KEYSTORE_PASSWORD }}
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon --stacktrace assembleRelease
+
+      - name: Name the APK
+        if: env.SIGNED == 'true'
+        run: |
+          mkdir -p out
+          cp app/build/outputs/apk/release/app-release.apk "out/garage-log-build-${GITHUB_RUN_NUMBER}.apk"
+
+      - uses: actions/upload-artifact@v7
+        if: env.SIGNED == 'true'
+        with:
+          name: garage-log-apk
+          path: out/*.apk
+          retention-days: 30
