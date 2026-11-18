@@ -50,6 +50,7 @@ import app.garagelog.Graph
 import app.garagelog.data.Document
 import app.garagelog.data.DocumentStore
 import app.garagelog.data.FuelEntry
+import app.garagelog.data.OdometerReading
 import app.garagelog.data.Spec
 import app.garagelog.data.Station
 import app.garagelog.data.Vehicle
@@ -237,6 +238,7 @@ fun VehicleEditor(nav: Navigator, vehicleId: Long?) {
     var vin by remember { mutableStateOf(existing?.vin ?: "") }
     var notes by remember { mutableStateOf(existing?.notes ?: "") }
     var addDefaults by remember { mutableStateOf(true) }
+    var startOdo by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
     var confirmDelete by remember { mutableStateOf(false) }
     var looking by remember { mutableStateOf(false) }
@@ -294,7 +296,10 @@ fun VehicleEditor(nav: Navigator, vehicleId: Long?) {
                 )
             )
             if (foundSpecs.isNotEmpty()) repo.mergeSpecs(id, foundSpecs)
-            if (existing == null && addDefaults) repo.addDefaultReminders(id)
+            if (existing == null) {
+                Fmt.parse(startOdo)?.let { repo.addReading(OdometerReading(vehicleId = id, date = today(), odometer = it)) }
+                if (addDefaults) repo.addDefaultReminders(id)
+            }
             nav.back()
             if (existing == null) nav.go(Screen.VehicleDetail(id))
         },
@@ -317,6 +322,8 @@ fun VehicleEditor(nav: Navigator, vehicleId: Long?) {
         PlainField(plate, { plate = it }, "License plate")
         PlainField(notes, { notes = it }, "Notes", singleLine = false)
         if (existing == null) {
+            NumberField(startOdo, { startOdo = it }, "Current odometer", suffix = "mi",
+                supporting = "Optional, but mileage reminders count from it.")
             CheckRow(
                 addDefaults, { addDefaults = it },
                 "Add the usual service reminders",

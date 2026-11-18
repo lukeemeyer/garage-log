@@ -95,6 +95,7 @@ class Repository(private val context: Context) {
 
     fun saveFuel(f: FuelEntry): Long {
         val id = upsert("fuel", f.id, f.toValues())
+        fillMissingReminderOdometers(f.vehicleId)
         bump()
         return id
     }
@@ -149,6 +150,7 @@ class Repository(private val context: Context) {
             newId
         }
         items.mapNotNull { it.typeId }.distinct().forEach { completeRemindersFor(s.vehicleId, it, s.date, s.odometer) }
+        fillMissingReminderOdometers(s.vehicleId)
         bump()
         return id
     }
@@ -178,6 +180,7 @@ class Repository(private val context: Context) {
         val fixed = e.copy(typeId = typeId)
         val id = upsert("expenses", e.id, fixed.toValues())
         if (typeId != null) completeRemindersFor(e.vehicleId, typeId, e.date, e.odometer)
+        fillMissingReminderOdometers(e.vehicleId)
         bump()
         return id
     }
@@ -280,13 +283,26 @@ class Repository(private val context: Context) {
                     intervalUnit = t.intervalUnit
                 )
                 val done = last[t.id]
-                val r = withLastDone(base, done?.date ?: today(), done?.odometer ?: odo)
+                val r = withLastDone(base, done?.date ?: today(), done?.odometer?.takeIf { it >= 0 } ?: odo)
                 upsert("reminders", 0, r.toValues())
                 added++
             }
         }
         bump()
         return added
+    }
+
+    /**
+     * Mileage-based reminders made before any odometer was recorded (e.g. on a brand-new
+     * vehicle) count from the first odometer reading that shows up.
+     */
+    private fun fillMissingReminderOdometers(vehicleId: Long) {
+        val odo = currentOdometer(vehicleId) ?: return
+        for (r in reminders(vehicleId)) {
+            val miles = r.intervalMiles ?: continue
+            if (r.lastDoneOdometer != null || r.dueOdometer != null) continue
+            upsert("reminders", r.id, r.copy(lastDoneOdometer = odo, dueOdometer = odo + miles).toValues())
+        }
     }
 
     /** After importing history, move repeating reminders up to the latest logged work. */
@@ -400,6 +416,7 @@ class Repository(private val context: Context) {
 
     fun addReading(r: OdometerReading): Long {
         val id = db.insertOrThrow("odometer_readings", null, r.toValues())
+        fillMissingReminderOdometers(r.vehicleId)
         bump()
         return id
     }
@@ -525,6 +542,7 @@ class Repository(private val context: Context) {
             for (e in expenses) d.insertOrThrow("expenses", null, e.toValues())
             for (r in readings) d.insertOrThrow("odometer_readings", null, r.toValues())
         }
+        (fuel.map { it.vehicleId } + services.map { it.vehicleId }).distinct().forEach { fillMissingReminderOdometers(it) }
         bump()
     }
 
