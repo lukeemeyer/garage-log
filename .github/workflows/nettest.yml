@@ -6,15 +6,27 @@ jobs:
   test:
     runs-on: ubuntu-latest
     steps:
-      - name: Overpass exactly as the app sends it
+      - name: DNS
         run: |
-          for server in https://overpass-api.de/api/interpreter https://overpass.kumi.systems/api/interpreter https://overpass.private.coffee/api/interpreter; do
-            Q='[out:json][timeout:20];nwr["amenity"="fuel"](around:3000,41.878100,-87.629800);out center tags 80;'
-            echo "== $server"
-            curl -sS -m 40 -A "Glovebox/2.0.6 (personal Android app)" -H "Accept: application/json" \
-              --data-urlencode "data=$Q" -o out.json -w "HTTP %{http_code}\n" "$server" || true
-            python3 -c "import json;d=json.load(open('out.json'));print('elements',len(d.get('elements',[])),'remark',d.get('remark'));print([e.get('tags',{}).get('name') for e in d.get('elements',[])][:8])" 2>&1 | head -3
-            Q2='[out:json][timeout:20];nwr["amenity"="fuel"](41.86,-87.66,41.90,-87.60);out center tags 80;'
-            curl -sS -m 40 -A "Glovebox/2.0.6 (personal Android app)" --data-urlencode "data=$Q2" -o out2.json -w "bbox HTTP %{http_code}\n" "$server" || true
-            python3 -c "import json;d=json.load(open('out2.json'));print('bbox elements',len(d.get('elements',[])))" 2>&1 | head -2
+          for h in overpass-api.de lz4.overpass-api.de z.overpass-api.de overpass.private.coffee maps.mail.ru overpass.kumi.systems nominatim.openstreetmap.org; do
+            printf '%s -> ' $h; getent hosts $h | head -1 || echo "NO DNS"; echo; done
+      - name: Overpass (North Kansas City)
+        run: |
+          UA="Glovebox/2.0.9 (personal Android app)"
+          AROUND='[out:json][timeout:25];nwr["amenity"="fuel"](around:2500,39.135000,-94.570000);out center tags 150;'
+          BBOX='[out:json][timeout:25];nwr["amenity"="fuel"](39.100000,-94.620000,39.170000,-94.520000);out center tags 150;'
+          for server in https://overpass-api.de/api/interpreter https://overpass.private.coffee/api/interpreter https://maps.mail.ru/osm/tools/overpass/api/interpreter; do
+            for q in "$AROUND" "$BBOX"; do
+              code=$(curl -sS -m 40 -A "$UA" -H "Accept: application/json" -H "Content-Type: application/x-www-form-urlencoded; charset=utf-8" --data-urlencode "data=$q" -o out.json -w "%{http_code}" "$server" 2>&1)
+              n=$(python3 -c "import json;d=json.load(open('out.json'));print(len(d.get('elements',[])), d.get('remark',''))" 2>/dev/null || head -c 150 out.json)
+              echo "$server HTTP $code -> $n"; rm -f out.json
+            done
           done
+      - name: Nominatim
+        run: |
+          UA="Glovebox/2.0.9 (personal Android app)"
+          curl -sS -m 30 -A "$UA" "https://nominatim.openstreetmap.org/search?format=jsonv2&amenity=fuel&viewbox=-94.62,39.17,-94.52,39.10&bounded=1&limit=50&addressdetails=1" -o n1.json -w "structured HTTP %{http_code}\n"
+          python3 -c "import json;d=json.load(open('n1.json'));print(len(d),[ (x.get('name'),x.get('type')) for x in d][:10])"
+          sleep 2
+          curl -sS -m 30 -A "$UA" "https://nominatim.openstreetmap.org/search?format=jsonv2&q=fuel&viewbox=-94.62,39.17,-94.52,39.10&bounded=1&limit=50&addressdetails=1" -o n2.json -w "q=fuel HTTP %{http_code}\n"
+          python3 -c "import json;d=json.load(open('n2.json'));print(len(d),[ (x.get('name'),x.get('type'),x.get('category')) for x in d][:10]); print(json.dumps(d[0])[:600] if d else '')"
