@@ -20,33 +20,34 @@ no internet permission, so it can't send anything anywhere.
   - *Automatic backups*: daily or weekly into a folder you choose, keeping the newest 10
   - *Restore*: rebuild everything from a backup on a new phone or after a reinstall
 
-## Build and install (Linux Mint)
+## Getting the app (GitHub builds it)
 
-1. **Install Android Studio.** The easiest way is Software Manager: search for
-   "Android Studio" (the Flathub version). Alternatively, download the Linux `.tar.gz` from
-   developer.android.com/studio, extract it, and run `bin/studio.sh`.
-   On first launch, choose the **Standard** setup and let it download the Android SDK.
-2. **Open the project.** Unzip `GarageLog.zip`, then in Android Studio choose
-   **File → Open** and select the `GarageLog` folder. Click **Trust Project**.
-   The first Gradle sync downloads the libraries and takes a few minutes.
-   If it offers to upgrade the Android Gradle Plugin, you can accept or skip it.
-3. **Connect the phone.** Turn on USB debugging (Settings → System → Developer options), plug it in and
-   tap **Allow** on the phone. If Android Studio doesn't see the phone, run
-   `sudo apt install android-sdk-platform-tools-common`, then unplug the phone and plug it back in.
-4. **Run it.** Pick your phone in the device dropdown at the top and press the green ▶ Run button.
-   The app installs and opens.
-   *Without a cable:* use **Build → Build App Bundle(s) / APK(s) → Build APK(s)**, then copy
-   `app/build/outputs/apk/debug/app-debug.apk` to the phone and open it.
+Every push to `main` makes GitHub build a signed APK. To install it:
 
-If the build stops with an error, copy the first red error line from the **Build** panel and
-paste it to Claude.
+1. Open the repo on GitHub, tap **Actions**, then the newest **Build APK** run with a green check.
+2. Under **Artifacts**, download **garage-log-apk**. It's a zip with the APK inside.
+3. Open the APK on your phone and allow installing from that source when Android asks.
 
-## Keep your signing key
+Updates install right over the previous version and keep your data, as long as they're signed
+with the same key.
 
-Android only installs an update over the existing app if both were signed with the same key.
-Android Studio created that key at `~/.android/debug.keystore`. Back the key up somewhere safe.
-If it's lost, you'll have to uninstall the app before installing a new build, which erases the
-app's data, and then restore your data from a backup.
+## Signing key
+
+The key lives in two repository secrets, `GARAGELOG_KEYSTORE_B64` and
+`GARAGELOG_KEYSTORE_PASSWORD` (Settings → Secrets and variables → Actions). Keep your own copy
+of `garagelog-signing.jks` and its password somewhere safe: GitHub won't let anyone read a
+secret back out. If the key is lost, the next build can't update the installed app. You'd have
+to uninstall it, which erases its data, and restore from a backup.
+
+If the secrets are missing, the build still checks that everything compiles but publishes no
+APK, so a wrongly signed build can never reach your phone.
+
+## Building on your own computer (optional)
+
+Open the folder in Android Studio and press Run. Local debug builds install as a separate app
+(`app.garagelog.debug`), so they never touch your real data. To build the real, signed app
+locally, set `GARAGELOG_KEYSTORE_PATH` (the path to `garagelog-signing.jks`) and
+`GARAGELOG_KEYSTORE_PASSWORD`, then run `./gradlew assembleRelease`.
 
 ## Backup file format
 
@@ -61,6 +62,7 @@ Because it's plain JSON, you can read it, script against it, or import it into s
 ## Project layout
 
 ```
+.github/workflows/build.yml   the GitHub build
 app/src/main/java/app/garagelog/
   GarageApp.kt         app start-up, settings, notification channel
   MainActivity.kt
