@@ -10,6 +10,10 @@ import android.provider.DocumentsContract
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.clickable
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material3.Card
+import app.garagelog.MainActivity
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -91,6 +95,8 @@ fun SettingsScreen(nav: Navigator) {
     var startTab by remember { mutableIntStateOf(settings.startTab) }
     var detectStation by remember { mutableStateOf(settings.detectStation) }
     var alwaysDark by remember { mutableStateOf(settings.alwaysDark) }
+    var appLock by remember { mutableStateOf(settings.appLock) }
+    val activity = context as? MainActivity
     var drivvo by remember { mutableStateOf<DrivvoImport.Parsed?>(null) }
     val folderName = remember(folderUri) { folderUri?.let { folderDisplayName(context, Uri.parse(it)) } }
 
@@ -216,6 +222,29 @@ fun SettingsScreen(nav: Navigator) {
                 .padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
+            // ---- Vehicles ----
+            SectionTitle("Vehicles")
+            vehicles.forEach { v ->
+                Card(
+                    Modifier
+                        .fillMaxWidth()
+                        .clickable { nav.go(Screen.EditVehicle(v.id)) }
+                ) {
+                    Row(Modifier.padding(start = 14.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(v.name, style = MaterialTheme.typography.titleMedium)
+                            val sub = listOfNotNull(v.subtitle.ifBlank { null }, v.plate.ifBlank { null }).joinToString(" · ")
+                            if (sub.isNotBlank()) SubText(sub)
+                        }
+                        IconButton(onClick = { nav.go(Screen.EditVehicle(v.id)) }) {
+                            Icon(Icons.Filled.Edit, contentDescription = "Edit ${v.name}")
+                        }
+                    }
+                }
+            }
+            TextButton(onClick = { nav.go(Screen.EditVehicle(null)) }) { Text("+ Add a vehicle") }
+            SubText("Edit a vehicle's name, VIN, plate and notes, or delete it.")
+
             // ---- Start-up ----
             SectionTitle("When the app opens")
             val vehicleOptions: List<Vehicle?> = listOf<Vehicle?>(null) + vehicles
@@ -262,6 +291,30 @@ fun SettingsScreen(nav: Navigator) {
                 Switch(checked = alwaysDark, onCheckedChange = {
                     alwaysDark = it
                     settings.alwaysDark = it
+                })
+            }
+
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("App lock", style = MaterialTheme.typography.bodyLarge)
+                    SubText("Ask for your fingerprint, face or screen lock to open Glovebox, and again after a minute away.")
+                }
+                Switch(checked = appLock, onCheckedChange = { on ->
+                    if (!on) {
+                        appLock = false
+                        settings.appLock = false
+                        activity?.applyRecentsPrivacy()
+                    } else if (activity == null || !activity.canLock()) {
+                        report("Set a screen lock (PIN, pattern or password) on your phone first.")
+                    } else {
+                        activity.authenticate("Turn on app lock") { ok ->
+                            if (ok) {
+                                appLock = true
+                                settings.appLock = true
+                                activity.applyRecentsPrivacy()
+                            }
+                        }
+                    }
                 })
             }
 
@@ -461,10 +514,14 @@ private fun DrivvoImportDialog(
                             known.add(ItemType(id = id, kind = kind, name = name.trim()))
                         }
                 }
-                repo.importRecords(fuel, services, rest.first, rest.second)
+                val result = repo.importRecords(fuel, services, rest.first, rest.second)
                 repo.refreshRemindersFromHistory(vid)
                 if (addReminders) repo.addDefaultReminders(vid)
-                onDone("Imported $parsed.")
+                onDone(
+                    if (result.duplicates == 0) "Imported $parsed."
+                    else if (result.added == 0) "Nothing new: everything in that file is already here."
+                    else "Imported ${result.added} records. Skipped ${result.duplicates} already in Glovebox."
+                )
             }) { Text("Import") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } }

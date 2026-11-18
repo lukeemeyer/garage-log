@@ -19,7 +19,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material3.Card
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -60,6 +59,14 @@ import app.garagelog.Graph
 import app.garagelog.data.Document
 import app.garagelog.data.DocumentStore
 import app.garagelog.data.computeMpg
+import app.garagelog.data.computeStats
+import app.garagelog.data.DateFilter
+import app.garagelog.data.DayRange
+import androidx.compose.material.icons.filled.DateRange
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
+import androidx.compose.material.icons.filled.Search
 import app.garagelog.data.today
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -80,6 +87,19 @@ fun VehicleScreen(nav: Navigator, screen: Screen.VehicleDetail) {
     val scope = rememberCoroutineScope()
     val tab = screen.tab
     val accent = Accents.forTab(tab)
+    val filter = screen.filter
+    val range = remember(filter) { filter.range(today()) }
+    var showFilter by remember { mutableStateOf(false) }
+    val overdue = remember(rev, screen.vehicleId) {
+        val odo = repo.currentOdometer(screen.vehicleId)
+        repo.reminders(screen.vehicleId).count { reminderState(it, today(), odo) == DueState.OVERDUE }
+    }
+    val rangeStats = remember(rev, screen.vehicleId, filter) {
+        if (filter.isAll) null else computeStats(
+            repo.fuel(screen.vehicleId), repo.services(screen.vehicleId),
+            repo.expenses(screen.vehicleId), repo.readings(screen.vehicleId), range
+        )
+    }
 
     var pendingDoc by remember { mutableStateOf<Pair<Uri, String>?>(null) }
     var showAddMenu by remember { mutableStateOf(false) }
@@ -110,8 +130,25 @@ fun VehicleScreen(nav: Navigator, screen: Screen.VehicleDetail) {
                     }
                 },
                 actions = {
-                    IconButton(onClick = { nav.go(Screen.EditVehicle(vehicle.id)) }) {
-                        Icon(Icons.Filled.Edit, contentDescription = "Edit vehicle")
+                    IconButton(onClick = { nav.go(Screen.Search(vehicle.id)) }) {
+                        Icon(Icons.Filled.Search, contentDescription = "Search")
+                    }
+                    IconButton(onClick = { showFilter = true }) {
+                        Icon(
+                            Icons.Filled.DateRange,
+                            contentDescription = "Filter by date",
+                            tint = if (filter.isAll) LocalContentColor.current else accent
+                        )
+                    }
+                    IconButton(onClick = { nav.go(Screen.Reminders(vehicle.id)) }) {
+                        if (overdue > 0) {
+                            BadgedBox(badge = { Badge { Text(overdue.toString()) } }) {
+                                Icon(painterResource(R.drawable.ic_bell), contentDescription = "Reminders, $overdue overdue",
+                                    modifier = Modifier.size(24.dp))
+                            }
+                        } else {
+                            Icon(painterResource(R.drawable.ic_bell), contentDescription = "Reminders", modifier = Modifier.size(24.dp))
+                        }
                     }
                 }
             )
@@ -165,15 +202,35 @@ fun VehicleScreen(nav: Navigator, screen: Screen.VehicleDetail) {
                     )
                 }
             }
+            if (rangeStats != null) {
+                FilterSummary(
+                    filter = filter,
+                    stats = rangeStats,
+                    accent = accent,
+                    onEdit = { showFilter = true },
+                    onClear = { nav.replaceTop(screen.copy(filter = DateFilter())) }
+                )
+            }
             when (tab) {
-                Tabs.FUEL -> FuelTab(nav, vehicle.id, rev)
-                Tabs.SERVICE -> ServiceTab(nav, vehicle.id, rev)
-                Tabs.EXPENSES -> ExpensesTab(nav, vehicle.id, rev)
-                Tabs.DOCS -> DocsTab(vehicle.id, rev)
-                else -> OverviewTab(nav, vehicle, rev)
+                Tabs.FUEL -> FuelTab(nav, vehicle.id, rev, filter, range)
+                Tabs.SERVICE -> ServiceTab(nav, vehicle.id, rev, filter, range)
+                Tabs.EXPENSES -> ExpensesTab(nav, vehicle.id, rev, filter, range)
+                Tabs.DOCS -> DocsTab(vehicle.id, rev, filter, range)
+                else -> OverviewTab(nav, vehicle, rev, filter, range)
             }
         }
     }
+    }
+
+    if (showFilter) {
+        DateFilterDialog(
+            current = filter,
+            onPick = {
+                showFilter = false
+                nav.replaceTop(screen.copy(filter = it))
+            },
+            onDismiss = { showFilter = false }
+        )
     }
 
     pendingDoc?.let { (uri, suggested) ->
@@ -262,12 +319,17 @@ internal fun SubText(text: String) {
 // ---------------- Fuel ----------------
 
 @Composable
-private fun FuelTab(nav: Navigator, vehicleId: Long, rev: Int) {
+private fun FuelTab(nav: Navigator, vehicleId: Long, rev: Int, filter: DateFilter, range: DayRange) {
     val repo = Graph.repo
-    val fills = remember(rev, vehicleId) { repo.fuel(vehicleId) }
-    val mpgById = remember(fills) { computeMpg(fills).associate { it.fuelId to it.mpg } }
-    if (fills.isEmpty()) {
+    val all = remember(rev, vehicleId) { repo.fuel(vehicleId) }
+    val mpgById = remember(all) { computeMpg(all).associate { it.fuelId to it.mpg } }
+    val fills = remember(all, range) { all.filter { it.date in range } }
+    if (all.isEmpty()) {
         EmptyState("No fill-ups yet.\nTap \"Fill-up\" after your next trip to the pump.")
+        return
+    }
+    if (fills.isEmpty()) {
+        FilteredEmpty(filter, "fill-ups")
         return
     }
     LazyColumn(contentPadding = listPadding, verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -297,16 +359,21 @@ private fun FuelTab(nav: Navigator, vehicleId: Long, rev: Int) {
 // ---------------- Service ----------------
 
 @Composable
-private fun ServiceTab(nav: Navigator, vehicleId: Long, rev: Int) {
+private fun ServiceTab(nav: Navigator, vehicleId: Long, rev: Int, filter: DateFilter, range: DayRange) {
     val repo = Graph.repo
-    val services = remember(rev, vehicleId) { repo.services(vehicleId) }
+    val allServices = remember(rev, vehicleId) { repo.services(vehicleId) }
+    val services = remember(allServices, range) { allServices.filter { it.date in range } }
     val docCounts = remember(rev, vehicleId) {
         repo.documentsForVehicle(vehicleId).mapNotNull { it.serviceId }.groupingBy { it }.eachCount()
     }
     if (services.isEmpty()) {
         Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp)) {
             RemindersChip(nav, vehicleId, rev)
-            EmptyState("No service records yet.\nLog oil changes, tires, repairs and anything else done to the vehicle.")
+            if (allServices.isEmpty()) {
+                EmptyState("No service records yet.\nLog oil changes, tires, repairs and anything else done to the vehicle.")
+            } else {
+                FilteredEmpty(filter, "services")
+            }
         }
         return
     }
@@ -359,21 +426,29 @@ private fun RemindersChip(nav: Navigator, vehicleId: Long, rev: Int) {
 // ---------------- Expenses ----------------
 
 @Composable
-private fun ExpensesTab(nav: Navigator, vehicleId: Long, rev: Int) {
+private fun ExpensesTab(nav: Navigator, vehicleId: Long, rev: Int, filter: DateFilter, range: DayRange) {
     val repo = Graph.repo
-    val expenses = remember(rev, vehicleId) { repo.expenses(vehicleId) }
+    val allExpenses = remember(rev, vehicleId) { repo.expenses(vehicleId) }
+    val expenses = remember(allExpenses, range) { allExpenses.filter { it.date in range } }
     val docCounts = remember(rev, vehicleId) {
         repo.documentsForVehicle(vehicleId).mapNotNull { it.expenseId }.groupingBy { it }.eachCount()
     }
-    if (expenses.isEmpty()) {
+    if (allExpenses.isEmpty()) {
         EmptyState("No expenses yet.\nRegistration, insurance, tolls, parking, car washes and the like go here.")
         return
     }
-    val yearTotal = expenses.filter { java.time.LocalDate.ofEpochDay(it.date).year == java.time.LocalDate.now().year }
+    if (expenses.isEmpty()) {
+        FilteredEmpty(filter, "expenses")
+        return
+    }
+    val yearTotal = allExpenses.filter { java.time.LocalDate.ofEpochDay(it.date).year == java.time.LocalDate.now().year }
         .sumOf { it.amount }
     LazyColumn(contentPadding = listPadding, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         item {
-            SubText("This year: ${Fmt.money(yearTotal)} · All time: ${Fmt.money(expenses.sumOf { it.amount })}")
+            SubText(
+                if (filter.isAll) "This year: ${Fmt.money(yearTotal)} · All time: ${Fmt.money(allExpenses.sumOf { it.amount })}"
+                else "${expenses.size} expense${if (expenses.size == 1) "" else "s"}: ${Fmt.money(expenses.sumOf { it.amount })}"
+            )
         }
         items(expenses, key = { it.id }) { e ->
             val n = docCounts[e.id] ?: 0
@@ -395,10 +470,11 @@ private fun ExpensesTab(nav: Navigator, vehicleId: Long, rev: Int) {
 // ---------------- Documents ----------------
 
 @Composable
-private fun DocsTab(vehicleId: Long, rev: Int) {
+private fun DocsTab(vehicleId: Long, rev: Int, filter: DateFilter, range: DayRange) {
     val repo = Graph.repo
     val context = LocalContext.current
-    val docs = remember(rev, vehicleId) { repo.documentsForVehicle(vehicleId) }
+    val allDocs = remember(rev, vehicleId) { repo.documentsForVehicle(vehicleId) }
+    val docs = remember(allDocs, range) { allDocs.filter { it.addedDate in range } }
     val serviceLabels = remember(rev, vehicleId) {
         repo.services(vehicleId).associate { s ->
             s.id to "${s.items.firstOrNull()?.name ?: "Service"}, ${Fmt.date(s.date)}"
@@ -409,8 +485,12 @@ private fun DocsTab(vehicleId: Long, rev: Int) {
     }
     var toDelete by remember { mutableStateOf<Document?>(null) }
 
-    if (docs.isEmpty()) {
+    if (allDocs.isEmpty()) {
         EmptyState("No documents yet.\nAdd your registration, insurance card, title, manuals or receipts.")
+        return
+    }
+    if (docs.isEmpty()) {
+        FilteredEmpty(filter, "documents added")
         return
     }
     LazyColumn(contentPadding = listPadding, verticalArrangement = Arrangement.spacedBy(8.dp)) {

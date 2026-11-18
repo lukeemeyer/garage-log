@@ -62,10 +62,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
-import kotlin.math.round
 
-internal fun round2(v: Double) = round(v * 100.0) / 100.0
-internal fun round3(v: Double) = round(v * 1000.0) / 1000.0
+internal fun round2(v: Double) = app.garagelog.data.Round.money(v)
 
 // ---------------- Shared pieces ----------------
 
@@ -326,7 +324,7 @@ fun VehicleEditor(nav: Navigator, vehicleId: Long?) {
         PlainField(notes, { notes = it }, "Notes", singleLine = false)
         if (existing == null) {
             NumberField(startOdo, { startOdo = it }, "Current odometer", suffix = "mi",
-                supporting = "Optional, but mileage reminders count from it.")
+                supporting = "Optional, but mileage reminders count from it.", decimals = 1)
             CheckRow(
                 addDefaults, { addDefaults = it },
                 "Add the usual service reminders",
@@ -362,10 +360,10 @@ fun FuelEditor(nav: Navigator, vehicleId: Long, fuelId: Long?) {
     val lastPrice = remember(vehicleId) { repo.fuel(vehicleId).firstOrNull()?.pricePerGallon }
 
     var date by remember { mutableStateOf(existing?.date ?: today()) }
-    var odometer by remember { mutableStateOf(existing?.odometer?.let { Fmt.plain(it) } ?: "") }
-    var gallons by remember { mutableStateOf(existing?.gallons?.let { Fmt.plain(it) } ?: "") }
-    var price by remember { mutableStateOf(existing?.pricePerGallon?.let { Fmt.plain(it) } ?: "") }
-    var total by remember { mutableStateOf(existing?.total?.let { Fmt.plain(it) } ?: "") }
+    var odometer by remember { mutableStateOf(existing?.odometer?.let { Fmt.plain(it, 1) } ?: "") }
+    var gallons by remember { mutableStateOf(existing?.gallons?.let { Fmt.plain(it, 3) } ?: "") }
+    var price by remember { mutableStateOf(existing?.pricePerGallon?.let { Fmt.plain(it, 2) } ?: "") }
+    var total by remember { mutableStateOf(existing?.total?.let { Fmt.plain(it, 2) } ?: "") }
     var full by remember { mutableStateOf(existing?.fullTank ?: true) }
     var missed by remember { mutableStateOf(existing?.missedPrevious ?: false) }
     var station by remember { mutableStateOf(existing?.station ?: "") }
@@ -442,9 +440,9 @@ fun FuelEditor(nav: Navigator, vehicleId: Long, fuelId: Long?) {
             id = existing?.id ?: 0,
             vehicleId = vehicleId,
             date = date,
-            odometer = o,
-            gallons = round3(g),
-            pricePerGallon = round3(p),
+            odometer = app.garagelog.data.Round.odometer(o),
+            gallons = app.garagelog.data.Round.gallons(g),
+            pricePerGallon = app.garagelog.data.Round.price(p),
             total = round2(t),
             fullTank = full,
             missedPrevious = missed,
@@ -499,11 +497,12 @@ fun FuelEditor(nav: Navigator, vehicleId: Long, fuelId: Long?) {
         NumberField(
             odometer, { odometer = it }, "Odometer",
             suffix = "mi",
-            supporting = if (existing == null && lastOdo != null) "Last recorded: ${Fmt.miles(lastOdo)}" else null
+            supporting = if (existing == null && lastOdo != null) "Last recorded: ${Fmt.miles(lastOdo)}" else null,
+            decimals = 1
         )
-        NumberField(gallons, { gallons = it }, "Gallons", suffix = "gal", supporting = gallonsHint)
-        NumberField(price, { price = it }, "Price per gallon", prefix = "$", supporting = priceHint)
-        NumberField(total, { total = it }, "Total cost", prefix = "$", supporting = totalHint ?: "Fill in any two of these three")
+        NumberField(gallons, { gallons = it }, "Gallons", suffix = "gal", supporting = gallonsHint, decimals = 3)
+        NumberField(price, { price = it }, "Price per gallon", prefix = "$", supporting = priceHint, decimals = 2)
+        NumberField(total, { total = it }, "Total cost", prefix = "$", supporting = totalHint ?: "Fill in any two of these three", decimals = 2)
         CheckRow(full, { full = it }, "Filled the tank", "MPG is calculated between full fill-ups")
         CheckRow(missed, { missed = it }, "Missed logging the previous fill-up", "Skips the MPG for this tank so it isn't wrong")
         PlainField(notes, { notes = it }, "Notes", singleLine = false)

@@ -103,7 +103,11 @@ fun StationPickerDialog(
         }
     }
 
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+    // Edge to edge, so the screens inside can keep clear of the status and navigation bars.
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
+    ) {
         if (showMap) {
             MapPicker(
                 location = location,
@@ -224,7 +228,7 @@ private fun MapPicker(
         }
     }
 
-    fun runSearch(label: String, block: () -> List<StationSearch.Found>) {
+    fun runSearch(label: String, block: () -> StationSearch.Result) {
         searching = true
         selected = null
         status = label
@@ -232,10 +236,14 @@ private fun MapPicker(
             val r = withContext(Dispatchers.IO) { runCatching(block) }
             searching = false
             r.onSuccess { found ->
-                results = found
-                status = if (found.isEmpty()) "No stations in view. Move or zoom out a little and tap Search this area." else "Tap your station."
+                results = found.stations
+                status = when {
+                    found.stations.isEmpty() -> "No stations here. Move or zoom out a little and tap Search this area."
+                    found.maybeMore -> "Showing the first ${found.stations.size}. Zoom in and search again to see the rest. Tap your station."
+                    else -> "Found ${found.stations.size}. Tap your station."
+                }
             }.onFailure {
-                status = "Couldn't load stations (${it.message ?: "no connection"}). Try again in a moment."
+                status = it.message ?: "Couldn't load stations. Try again in a moment."
             }
         }
     }

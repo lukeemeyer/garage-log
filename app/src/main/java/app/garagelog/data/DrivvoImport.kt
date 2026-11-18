@@ -57,6 +57,9 @@ object DrivvoImport {
         }.joinToString(", ")
     }
 
+    /** Drivvo fills this in when no station was chosen. */
+    private val PLACEHOLDER_STATIONS = setOf("gas station", "gas stations", "posto de combustível")
+
     private val YES = setOf("yes", "y", "sim", "si", "sí", "oui", "ja", "true", "1", "s")
 
     fun parse(text: String): Parsed {
@@ -119,7 +122,7 @@ object DrivvoImport {
             total = total,
             pricePerGallon = if (gallons > 0) total / gallons else (price1 ?: 0.0),
             fullTank = r.col(6).trim().lowercase() in YES,
-            station = r.col(23).trim(),
+            station = r.col(23).trim().takeUnless { it.lowercase() in PLACEHOLDER_STATIONS }.orEmpty(),
             notes = notes
         )
     }

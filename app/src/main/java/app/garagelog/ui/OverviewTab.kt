@@ -45,6 +45,8 @@ import app.garagelog.data.OdometerReading
 import app.garagelog.data.SpecFields
 import app.garagelog.data.Vehicle
 import app.garagelog.data.computeStats
+import app.garagelog.data.DateFilter
+import app.garagelog.data.DayRange
 import app.garagelog.data.odometerWarning
 import app.garagelog.data.reminderState
 import app.garagelog.data.today
@@ -52,7 +54,7 @@ import java.time.LocalDate
 import java.util.Locale
 
 @Composable
-fun OverviewTab(nav: Navigator, vehicle: Vehicle, rev: Int) {
+fun OverviewTab(nav: Navigator, vehicle: Vehicle, rev: Int, filter: DateFilter = DateFilter(), range: DayRange = DayRange.ALL) {
     val repo = Graph.repo
     val context = LocalContext.current
     val vid = vehicle.id
@@ -61,13 +63,11 @@ fun OverviewTab(nav: Navigator, vehicle: Vehicle, rev: Int) {
     val fuel = remember(rev, vid) { repo.fuel(vid) }
     val services = remember(rev, vid) { repo.services(vid) }
     val expenses = remember(rev, vid) { repo.expenses(vid) }
-    val stats = remember(rev, vid) { computeStats(fuel, services, expenses, repo.readings(vid)) }
+    val readings = remember(rev, vid) { repo.readings(vid) }
+    val stats = remember(rev, vid, range) { computeStats(fuel, services, expenses, readings, range) }
+    val allTime = remember(rev, vid) { computeStats(fuel, services, expenses, readings) }
     val thisYear = remember(rev, vid) {
-        val y = LocalDate.now().year
-        fun inYear(day: Long) = LocalDate.ofEpochDay(day).year == y
-        fuel.filter { inYear(it.date) }.sumOf { it.total } +
-            services.filter { inYear(it.date) }.sumOf { it.total } +
-            expenses.filter { inYear(it.date) }.sumOf { it.amount }
+        computeStats(fuel, services, expenses, readings, DayRange.year(LocalDate.now().year)).totalCost
     }
     val attention = remember(rev, vid) {
         repo.reminders(vid).map { it to reminderState(it, now, odo) }
@@ -81,8 +81,8 @@ fun OverviewTab(nav: Navigator, vehicle: Vehicle, rev: Int) {
             .sortedByDescending { it.second.date }
     }
 
-    var showOdoDialog by remember { mutableStateOf(false) }
     var showAllLastDone by remember { mutableStateOf(false) }
+    fun open(kind: StatKind) = nav.go(Screen.StatDetail(vid, kind, filter))
 
     Column(
         Modifier
@@ -93,14 +93,29 @@ fun OverviewTab(nav: Navigator, vehicle: Vehicle, rev: Int) {
     ) {
         // ---- Headline numbers ----
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            StatTile("Odometer", odo?.let { Fmt.odo(it) } ?: "—", "Tap to update", Accents.Overview, onClick = { showOdoDialog = true })
-            StatTile("Average MPG", stats.averageMpg?.let { String.format(Locale.US, "%.1f", it) } ?: "—",
-                stats.lastMpg?.let { "Last tank ${String.format(Locale.US, "%.1f", it)}" } ?: "Needs 2 full tanks", Accents.Fuel)
+            StatTile(
+                "Odometer", odo?.let { Fmt.odo(it) } ?: "—",
+                if (filter.isAll) "History & update" else stats.milesTracked?.let { "${Fmt.wholeMiles(it)} in range" } ?: "No miles in range",
+                Accents.Overview, onClick = { open(StatKind.ODOMETER) }
+            )
+            StatTile(
+                "Average MPG", stats.averageMpg?.let { String.format(Locale.US, "%.1f", it) } ?: "—",
+                stats.lastMpg?.let { "Last tank ${String.format(Locale.US, "%.1f", it)}" } ?: "Needs 2 full tanks",
+                Accents.Fuel, onClick = { open(StatKind.MPG) }
+            )
         }
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            StatTile("Cost per mile", stats.costPerMile?.let { String.format(Locale.US, "$%.2f", it) } ?: "—",
-                "Fuel, service & expenses", Accents.Expenses)
-            StatTile("Spent this year", Fmt.money(thisYear), "All time ${Fmt.money(stats.totalCost)}", Accents.Service)
+            StatTile(
+                "Cost per mile", stats.costPerMile?.let { String.format(Locale.US, "$%.2f", it) } ?: "—",
+                if (stats.purchaseCost > 0.0 || allTime.purchaseCost > 0.0) "Not counting the purchase" else "Fuel, service & expenses",
+                Accents.Expenses, onClick = { open(StatKind.COST_PER_MILE) }
+            )
+            if (filter.isAll) {
+                StatTile("Spent this year", Fmt.money(thisYear), "All time ${Fmt.money(allTime.totalCost)}", Accents.Service,
+                    onClick = { open(StatKind.SPENDING) })
+            } else {
+                StatTile("Spent", Fmt.money(stats.totalCost), filter.label(now), Accents.Service, onClick = { open(StatKind.SPENDING) })
+            }
         }
 
         // ---- Only what needs attention ----
@@ -195,27 +210,26 @@ fun OverviewTab(nav: Navigator, vehicle: Vehicle, rev: Int) {
 
         // ---- Fuel economy ----
         if (stats.mpgPoints.size >= 2) {
-            OverviewCard("MPG per tank") { MpgChart(stats.mpgPoints) }
+            OverviewCard("MPG per tank", action = "Details", onAction = { open(StatKind.MPG) }) { MpgChart(stats.mpgPoints) }
         }
 
         // ---- Totals ----
-        OverviewCard("Totals") {
+        OverviewCard(if (filter.isAll) "Totals" else "Totals · ${filter.label(now)}", action = "By month", onAction = { open(StatKind.SPENDING) }) {
             InfoRow("Fuel", Fmt.money(stats.fuelCost))
             InfoRow("Service", Fmt.money(stats.serviceCost))
             InfoRow("Expenses", Fmt.money(stats.expenseCost))
-            InfoRow("Miles tracked", stats.milesTracked?.let { Fmt.miles(it) } ?: "—")
+            InfoRow("Running costs", Fmt.money(stats.totalCost))
+            if (stats.purchaseCost > 0.0) InfoRow("Vehicle purchase", Fmt.money(stats.purchaseCost))
+            InfoRow("Miles tracked", stats.milesTracked?.let { Fmt.wholeMiles(it) } ?: "—")
             InfoRow("Fill-ups", "${stats.fillUps} · " + String.format(Locale.US, "%,.1f gal", stats.gallons))
         }
         Spacer(Modifier.height(40.dp))
     }
 
-    if (showOdoDialog) {
-        OdometerDialog(vid, odo, onDismiss = { showOdoDialog = false })
-    }
 }
 
 @Composable
-private fun RowScope.StatTile(label: String, value: String, sub: String, color: Color, onClick: (() -> Unit)? = null) {
+internal fun RowScope.StatTile(label: String, value: String, sub: String, color: Color, onClick: (() -> Unit)? = null) {
     Card(
         modifier = Modifier
             .weight(1f)
@@ -233,7 +247,7 @@ private fun RowScope.StatTile(label: String, value: String, sub: String, color: 
 }
 
 @Composable
-private fun OverviewCard(
+internal fun OverviewCard(
     title: String,
     action: String? = null,
     onAction: () -> Unit = {},
@@ -260,7 +274,7 @@ internal fun agoText(days: Long): String = when {
 
 /** Log just the current mileage. */
 @Composable
-private fun OdometerDialog(vehicleId: Long, current: Double?, onDismiss: () -> Unit) {
+internal fun OdometerDialog(vehicleId: Long, current: Double?, onDismiss: () -> Unit) {
     val repo = Graph.repo
     var text by remember { mutableStateOf("") }
     var date by remember { mutableStateOf(today()) }
@@ -278,7 +292,7 @@ private fun OdometerDialog(vehicleId: Long, current: Double?, onDismiss: () -> U
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                NumberField(text, { text = it }, "Odometer", suffix = "mi", supporting = current?.let { "Last: ${Fmt.miles(it)}" })
+                NumberField(text, { text = it }, "Odometer", suffix = "mi", supporting = current?.let { "Last: ${Fmt.miles(it)}" }, decimals = 1)
                 DateField("Date", date, { d -> if (d != null) date = d })
             }
         },
@@ -309,13 +323,13 @@ private fun OdometerDialog(vehicleId: Long, current: Double?, onDismiss: () -> U
 }
 
 @Composable
-private fun MpgChart(points: List<MpgPoint>) {
+internal fun MpgChart(points: List<MpgPoint>) {
     val values = points.sortedBy { it.odometer }.map { it.mpg }
     val lineColor = Accents.Fuel
     val axisColor = MaterialTheme.colorScheme.outlineVariant
     val minV = values.min()
     val maxV = values.max()
-    SubText("Low ${Fmt.mpg(minV)} · High ${Fmt.mpg(maxV)}")
+    SubText("Low ${Fmt.mpg(minV)} · High ${Fmt.mpg(maxV)} · tap Details for each tank")
     Canvas(
         Modifier
             .fillMaxWidth()

@@ -31,18 +31,21 @@ import kotlin.coroutines.resume
 object Http {
     val USER_AGENT = "Glovebox/${BuildConfig.VERSION_NAME} (personal Android app)"
 
-    /** Blocking: call off the main thread. */
-    fun get(url: String): String = request(url, null)
+    /** The server answered, but not with what we asked for. */
+    class HttpError(val code: Int) : Exception("The server answered with error $code.")
 
     /** Blocking: call off the main thread. */
-    fun postForm(url: String, form: Map<String, String>): String =
-        request(url, form.entries.joinToString("&") { "${it.key}=${URLEncoder.encode(it.value, "UTF-8")}" })
+    fun get(url: String, connectMs: Int = 15_000, readMs: Int = 30_000): String = request(url, null, connectMs, readMs)
 
-    private fun request(url: String, body: String?): String {
+    /** Blocking: call off the main thread. */
+    fun postForm(url: String, form: Map<String, String>, connectMs: Int = 15_000, readMs: Int = 30_000): String =
+        request(url, form.entries.joinToString("&") { "${it.key}=${URLEncoder.encode(it.value, "UTF-8")}" }, connectMs, readMs)
+
+    private fun request(url: String, body: String?, connectMs: Int, readMs: Int): String {
         val conn = URL(url).openConnection() as HttpURLConnection
         try {
-            conn.connectTimeout = 15_000
-            conn.readTimeout = 30_000
+            conn.connectTimeout = connectMs
+            conn.readTimeout = readMs
             conn.setRequestProperty("User-Agent", USER_AGENT)
             conn.setRequestProperty("Accept", "application/json")
             if (body != null) {
@@ -52,7 +55,7 @@ object Http {
                 conn.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
             }
             val code = conn.responseCode
-            if (code !in 200..299) throw IllegalStateException("The server answered with error $code.")
+            if (code !in 200..299) throw HttpError(code)
             return conn.inputStream.bufferedReader().use { it.readText() }
         } finally {
             conn.disconnect()
@@ -114,7 +117,10 @@ object VinDecoder {
     }
 }
 
-/** Gas stations from OpenStreetMap (Overpass API). */
+/**
+ * Gas stations from OpenStreetMap. Asks OpenStreetMap's own search (Nominatim) first,
+ * which answers quickly; if that fails, tries the Overpass servers, which are often busy.
+ */
 object StationSearch {
     data class Found(
         val osmId: String,
@@ -125,40 +131,98 @@ object StationSearch {
         val lon: Double
     )
 
-    // The main Overpass service is busy at times; its sister servers take the same queries.
-    private val SERVERS = listOf(
+    /** [maybeMore] is true when the search hit its limit, so zooming in may show more. */
+    data class Result(val stations: List<Found>, val maybeMore: Boolean)
+
+    /** Every source failed; [message] says why in plain words. */
+    class SearchFailed(message: String) : Exception(message)
+
+    private const val NOMINATIM = "https://nominatim.openstreetmap.org/search"
+    private const val LIMIT = 50
+    private val OVERPASS = listOf(
         "https://overpass-api.de/api/interpreter",
-        "https://lz4.overpass-api.de/api/interpreter",
-        "https://z.overpass-api.de/api/interpreter"
+        "https://maps.mail.ru/osm/tools/overpass/api/interpreter"
     )
 
-    /** Blocking: stations within [radiusMeters] of a point. */
-    fun near(lat: Double, lon: Double, radiusMeters: Int = 3000): List<Found> =
-        run(String.format(Locale.US, "(around:%d,%.6f,%.6f)", radiusMeters, lat, lon))
+    /** Nominatim allows one request a second. */
+    private var lastNominatim = 0L
 
-    /** Blocking: stations inside the box that's visible on the map. */
-    fun inBox(south: Double, west: Double, north: Double, east: Double): List<Found> =
-        run(String.format(Locale.US, "(%.6f,%.6f,%.6f,%.6f)", south, west, north, east))
-
-    private fun run(area: String): List<Found> {
-        val query = "[out:json][timeout:25];nwr[\"amenity\"=\"fuel\"]$area;out center tags 150;"
-        var lastError: Exception? = null
-        for (server in SERVERS) {
-            try {
-                val json = JSONObject(Http.postForm(server, mapOf("data" to query)))
-                val remark = json.optString("remark", "")
-                if (remark.contains("error", ignoreCase = true) && !json.has("elements")) {
-                    throw IllegalStateException(remark)
-                }
-                return parse(json)
-            } catch (e: Exception) {
-                lastError = e
-            }
-        }
-        throw lastError ?: IllegalStateException("No station service answered.")
+    /** Blocking: stations within about [radiusMeters] of a point. */
+    fun near(lat: Double, lon: Double, radiusMeters: Int = 2500): Result {
+        val dLat = radiusMeters / 111_320.0
+        val dLon = radiusMeters / (111_320.0 * Math.cos(Math.toRadians(lat)).coerceAtLeast(0.01))
+        return inBox(lat - dLat, lon - dLon, lat + dLat, lon + dLon)
     }
 
-    private fun parse(json: JSONObject): List<Found> {
+    /** Blocking: stations inside the box that's visible on the map. */
+    fun inBox(south: Double, west: Double, north: Double, east: Double): Result {
+        val errors = mutableListOf<Exception>()
+        try {
+            return nominatim(south, west, north, east)
+        } catch (e: Exception) {
+            errors.add(e)
+        }
+        val area = String.format(Locale.US, "(%.6f,%.6f,%.6f,%.6f)", south, west, north, east)
+        for (server in OVERPASS) {
+            try {
+                return Result(overpass(server, area), false)
+            } catch (e: Exception) {
+                errors.add(e)
+            }
+        }
+        throw SearchFailed(explain(errors))
+    }
+
+    /** One plain reason for the person, from whatever went wrong. */
+    private fun explain(errors: List<Exception>): String = when {
+        errors.isNotEmpty() && errors.all { it is java.net.UnknownHostException || it is java.net.ConnectException } ->
+            "No internet connection. Your saved stations still work offline."
+        errors.any { it is Http.HttpError && it.code == 429 } ->
+            "Too many searches in a row. Wait a minute and try again."
+        errors.any { it is java.net.SocketTimeoutException || (it is Http.HttpError && it.code >= 500) } ->
+            "The OpenStreetMap station services are busy right now. Try again in a minute."
+        else -> "Couldn't load stations (${errors.firstOrNull()?.message ?: "unknown error"})."
+    }
+
+    private fun nominatim(south: Double, west: Double, north: Double, east: Double): Result {
+        synchronized(this) {
+            val wait = lastNominatim + 1_100 - System.currentTimeMillis()
+            if (wait > 0) Thread.sleep(wait)
+            lastNominatim = System.currentTimeMillis()
+        }
+        val box = String.format(Locale.US, "%.6f,%.6f,%.6f,%.6f", west, north, east, south)
+        val url = "$NOMINATIM?format=jsonv2&amenity=fuel&viewbox=$box&bounded=1&limit=$LIMIT&addressdetails=1&extratags=1"
+        val arr = org.json.JSONArray(Http.get(url, connectMs = 10_000, readMs = 15_000))
+        val out = mutableListOf<Found>()
+        for (i in 0 until arr.length()) {
+            val o = arr.getJSONObject(i)
+            val lat = o.optString("lat").toDoubleOrNull() ?: continue
+            val lon = o.optString("lon").toDoubleOrNull() ?: continue
+            val extra = o.optJSONObject("extratags") ?: JSONObject()
+            val addr = o.optJSONObject("address") ?: JSONObject()
+            val brand = extra.optString("brand", "")
+            val street = listOf(addr.optString("house_number", ""), addr.optString("road", "")).filter { it.isNotBlank() }.joinToString(" ")
+            val city = listOf("city", "town", "village", "hamlet", "suburb").map { addr.optString(it, "") }.firstOrNull { it.isNotBlank() }.orEmpty()
+            val name = o.optString("name", "").ifBlank { brand }.ifBlank { "Gas station" }
+            out.add(
+                Found(
+                    osmId = "${o.optString("osm_type")}/${o.optLong("osm_id")}",
+                    name = name,
+                    brand = brand,
+                    address = listOf(street, city).filter { it.isNotBlank() }.joinToString(", "),
+                    lat = lat,
+                    lon = lon
+                )
+            )
+        }
+        return Result(out, arr.length() >= LIMIT)
+    }
+
+    private fun overpass(server: String, area: String): List<Found> {
+        val query = "[out:json][timeout:12][maxsize:4000000];nwr[\"amenity\"=\"fuel\"]$area;out center tags 150;"
+        val json = JSONObject(Http.postForm(server, mapOf("data" to query), connectMs = 8_000, readMs = 15_000))
+        val remark = json.optString("remark", "")
+        if (remark.contains("error", ignoreCase = true) && !json.has("elements")) throw IllegalStateException(remark)
         val elements = json.optJSONArray("elements") ?: return emptyList()
         val out = mutableListOf<Found>()
         for (i in 0 until elements.length()) {

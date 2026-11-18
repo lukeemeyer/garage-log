@@ -10,8 +10,10 @@ import android.database.sqlite.SQLiteOpenHelper
  *  v1 — vehicles, fuel, services, service_items, reminders, documents
  *  v2 — item types (service + expense), expenses, specs, stations, odometer readings,
  *       interval-based reminders.
- *  v3 — reminders are for services only (expense categories lose their intervals). A fresh install runs v1 then every upgrade step, so a
- *       new database and an upgraded one always end up identical.
+ *  v3 — reminders are for services only (expense categories lose their intervals).
+ *  v4 — numbers rounded to the decimals the app keeps; "Vehicle purchase" category.
+ *  A fresh install runs v1 then every upgrade step, so a new database and an upgraded
+ *  one always end up identical.
  */
 class GarageDb(context: Context) : SQLiteOpenHelper(context, NAME, null, VERSION) {
 
@@ -40,11 +42,14 @@ class GarageDb(context: Context) : SQLiteOpenHelper(context, NAME, null, VERSION
         if (oldVersion < 3) {
             Schema.V3.forEach { db.execSQL(it) }
         }
+        if (oldVersion < 4) {
+            Schema.V4.forEach { db.execSQL(it) }
+        }
     }
 
     companion object {
         const val NAME = "garage.db"
-        const val VERSION = 3
+        const val VERSION = 4
 
         /** Child tables first, so deletes never trip a foreign key. */
         val TABLES_CHILD_FIRST = listOf(
@@ -181,6 +186,26 @@ object Schema {
     val V3 = listOf(
         "DELETE FROM reminders WHERE type_id IN (SELECT id FROM item_types WHERE kind = 'EXPENSE')",
         "UPDATE item_types SET interval_miles = NULL, interval_amount = NULL, interval_unit = NULL WHERE kind = 'EXPENSE'"
+    )
+
+    /**
+     * Fewer decimals (price 2, gallons 3, odometer 1, money 2), Drivvo's "Gas Station"
+     * placeholder cleared, and a "Vehicle purchase" category that isn't a running cost.
+     */
+    val V4 = listOf(
+        "UPDATE fuel SET odometer = round(odometer, 1), gallons = round(gallons, 3), price = round(price, 2), total = round(total, 2)",
+        "UPDATE services SET odometer = round(odometer, 1)",
+        "UPDATE service_items SET cost = round(cost, 2)",
+        "UPDATE expenses SET amount = round(amount, 2), odometer = round(odometer, 1) WHERE odometer IS NOT NULL",
+        "UPDATE expenses SET amount = round(amount, 2) WHERE odometer IS NULL",
+        "UPDATE odometer_readings SET odometer = round(odometer, 1)",
+        "UPDATE reminders SET due_odometer = round(due_odometer, 1) WHERE due_odometer IS NOT NULL",
+        "UPDATE reminders SET last_done_odometer = round(last_done_odometer, 1) WHERE last_done_odometer IS NOT NULL",
+        "UPDATE fuel SET station = '' WHERE station_id IS NULL AND lower(trim(station)) IN ('gas station', 'gas stations')",
+        """INSERT INTO item_types (kind, name, sort_order)
+            SELECT 'EXPENSE', 'Vehicle purchase', COALESCE((SELECT MAX(sort_order) FROM item_types), 0) + 1
+            WHERE NOT EXISTS (SELECT 1 FROM item_types WHERE kind = 'EXPENSE'
+                AND lower(trim(name)) IN ('vehicle purchase', 'purchase', 'car purchase', 'purchase price'))"""
     )
 
     /** Runs after the default types are seeded: links existing records to types by name. */

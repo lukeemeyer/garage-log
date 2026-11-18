@@ -46,7 +46,7 @@ fun ServiceEditor(nav: Navigator, vehicleId: Long, serviceId: Long?) {
     val types = remember(rev) { repo.types(TypeKind.SERVICE) }
 
     var date by remember { mutableStateOf(existing?.date ?: today()) }
-    var odometer by remember { mutableStateOf(existing?.odometer?.let { Fmt.plain(it) } ?: "") }
+    var odometer by remember { mutableStateOf(existing?.odometer?.let { Fmt.plain(it, 1) } ?: "") }
     var shop by remember { mutableStateOf(existing?.shop ?: "") }
     var notes by remember { mutableStateOf(existing?.notes ?: "") }
     var error by remember { mutableStateOf<String?>(null) }
@@ -56,7 +56,7 @@ fun ServiceEditor(nav: Navigator, vehicleId: Long, serviceId: Long?) {
     var nextKey by remember { mutableLongStateOf(1000L) }
     val rows = remember {
         mutableStateListOf<ItemRow>().apply {
-            existing?.items?.forEachIndexed { i, item -> add(ItemRow(i.toLong(), item.name, Fmt.plain(item.cost), item.typeId)) }
+            existing?.items?.forEachIndexed { i, item -> add(ItemRow(i.toLong(), item.name, Fmt.plain(item.cost, 2), item.typeId)) }
             if (isEmpty()) add(ItemRow(0L, "", "", null))
         }
     }
@@ -133,7 +133,8 @@ fun ServiceEditor(nav: Navigator, vehicleId: Long, serviceId: Long?) {
         NumberField(
             odometer, { odometer = it }, "Odometer",
             suffix = "mi",
-            supporting = if (existing == null && lastOdo != null) "Last recorded: ${Fmt.miles(lastOdo)}" else null
+            supporting = if (existing == null && lastOdo != null) "Last recorded: ${Fmt.miles(lastOdo)}" else null,
+            decimals = 1
         )
         PlainField(shop, { shop = it }, "Shop (or \"Did it myself\")")
 
@@ -151,7 +152,8 @@ fun ServiceEditor(nav: Navigator, vehicleId: Long, serviceId: Long?) {
                     NumberField(
                         row.cost, { rows[index] = row.copy(cost = it) }, "Cost",
                         modifier = Modifier.width(120.dp),
-                        prefix = "$"
+                        prefix = "$",
+                        decimals = 2
                     )
                     IconButton(onClick = {
                         rows.removeAt(index)
@@ -227,8 +229,8 @@ fun ExpenseEditor(nav: Navigator, vehicleId: Long, expenseId: Long?) {
     var date by remember { mutableStateOf(existing?.date ?: today()) }
     var category by remember { mutableStateOf(existing?.category ?: "") }
     var typeId by remember { mutableStateOf(existing?.typeId) }
-    var amount by remember { mutableStateOf(existing?.amount?.let { Fmt.plain(it) } ?: "") }
-    var odometer by remember { mutableStateOf(existing?.odometer?.let { Fmt.plain(it) } ?: "") }
+    var amount by remember { mutableStateOf(existing?.amount?.let { Fmt.plain(it, 2) } ?: "") }
+    var odometer by remember { mutableStateOf(existing?.odometer?.let { Fmt.plain(it, 1) } ?: "") }
     var notes by remember { mutableStateOf(existing?.notes ?: "") }
     var error by remember { mutableStateOf<String?>(null) }
     var warning by remember { mutableStateOf<String?>(null) }
@@ -306,9 +308,9 @@ fun ExpenseEditor(nav: Navigator, vehicleId: Long, expenseId: Long?) {
                 typeId = types.firstOrNull { it.name == pick }?.id
             }
         }
-        NumberField(amount, { amount = it }, "Amount", prefix = "$")
+        NumberField(amount, { amount = it }, "Amount", prefix = "$", decimals = 2)
         DateField("Date", date, { d -> if (d != null) date = d })
-        NumberField(odometer, { odometer = it }, "Odometer (optional)", suffix = "mi")
+        NumberField(odometer, { odometer = it }, "Odometer (optional)", suffix = "mi", decimals = 1)
         PlainField(notes, { notes = it }, "Notes", singleLine = false)
         AttachmentsSection(savedDocs, pending)
     }

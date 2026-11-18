@@ -134,6 +134,11 @@ class Settings(context: Context) {
             prefs.edit().putBoolean("always_dark", value).apply()
         }
 
+    /** Ask for fingerprint, face or screen lock to open the app. Off unless turned on. */
+    var appLock: Boolean
+        get() = prefs.getBoolean("app_lock", false)
+        set(value) = prefs.edit().putBoolean("app_lock", value).apply()
+
     /** Whether new fill-ups try to recognise the station from GPS. */
     var detectStation: Boolean
         get() = prefs.getBoolean("detect_station", true)

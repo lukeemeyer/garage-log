@@ -7,6 +7,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.remember
 import app.garagelog.GarageApp
 import app.garagelog.Graph
+import app.garagelog.data.DateFilter
 
 /** Tabs on a vehicle, in order. */
 object Tabs {
@@ -23,9 +24,13 @@ object Tabs {
     fun nameOf(index: Int): String = NAMES.getOrNull(index) ?: "list"
 }
 
+/** The detail page behind each Overview tile. */
+enum class StatKind { ODOMETER, MPG, COST_PER_MILE, SPENDING }
+
 sealed interface Screen {
     data object Home : Screen
-    data class VehicleDetail(val vehicleId: Long, val tab: Int = Tabs.FUEL) : Screen
+    data class VehicleDetail(val vehicleId: Long, val tab: Int = Tabs.FUEL, val filter: DateFilter = DateFilter()) : Screen
+    data class StatDetail(val vehicleId: Long, val kind: StatKind, val filter: DateFilter = DateFilter()) : Screen
     data class EditVehicle(val vehicleId: Long?) : Screen
     data class EditFuel(val vehicleId: Long, val fuelId: Long?) : Screen
     data class EditService(val vehicleId: Long, val serviceId: Long?) : Screen
@@ -33,6 +38,7 @@ sealed interface Screen {
     data class EditReminder(val vehicleId: Long, val reminderId: Long?) : Screen
     data class EditSpecs(val vehicleId: Long) : Screen
     data class Reminders(val vehicleId: Long?) : Screen
+    data class Search(val vehicleId: Long?) : Screen
     data object Types : Screen
     data object Settings : Screen
 }
@@ -111,6 +117,7 @@ fun GarageLogApp(action: String?, actionKey: Int) {
     when (val screen = stack.last()) {
         Screen.Home -> HomeScreen(nav)
         is Screen.VehicleDetail -> VehicleScreen(nav, screen)
+        is Screen.StatDetail -> StatDetailScreen(nav, screen)
         is Screen.EditVehicle -> VehicleEditor(nav, screen.vehicleId)
         is Screen.EditFuel -> FuelEditor(nav, screen.vehicleId, screen.fuelId)
         is Screen.EditService -> ServiceEditor(nav, screen.vehicleId, screen.serviceId)
@@ -118,6 +125,7 @@ fun GarageLogApp(action: String?, actionKey: Int) {
         is Screen.EditReminder -> ReminderEditor(nav, screen.vehicleId, screen.reminderId)
         is Screen.EditSpecs -> SpecsEditor(nav, screen.vehicleId)
         is Screen.Reminders -> RemindersScreen(nav, screen.vehicleId)
+        is Screen.Search -> SearchScreen(nav, screen.vehicleId)
         Screen.Types -> TypesScreen(nav)
         Screen.Settings -> SettingsScreen(nav)
     }

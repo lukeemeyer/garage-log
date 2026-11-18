@@ -39,10 +39,10 @@ fun ReminderEditor(nav: Navigator, vehicleId: Long, reminderId: Long?) {
     var everyUnit by remember { mutableStateOf(existing?.intervalUnit ?: IntervalUnit.MONTH) }
     var lastDate by remember { mutableStateOf<Long?>(existing?.lastDoneDate ?: today()) }
     var lastOdo by remember {
-        mutableStateOf(existing?.lastDoneOdometer?.let { Fmt.plain(it) } ?: currentOdo?.let { Fmt.plain(it) } ?: "")
+        mutableStateOf(existing?.lastDoneOdometer?.let { Fmt.plain(it, 1) } ?: currentOdo?.let { Fmt.plain(it, 1) } ?: "")
     }
     var dueDate by remember { mutableStateOf(existing?.dueDate) }
-    var dueOdo by remember { mutableStateOf(existing?.dueOdometer?.let { Fmt.plain(it) } ?: "") }
+    var dueOdo by remember { mutableStateOf(existing?.dueOdometer?.let { Fmt.plain(it, 1) } ?: "") }
     var notes by remember { mutableStateOf(existing?.notes ?: "") }
     var error by remember { mutableStateOf<String?>(null) }
     var confirmDelete by remember { mutableStateOf(false) }
@@ -59,7 +59,7 @@ fun ReminderEditor(nav: Navigator, vehicleId: Long, reminderId: Long?) {
         }
         history[t.id]?.let { p ->
             lastDate = p.date
-            if (p.odometer >= 0) lastOdo = Fmt.plain(p.odometer)
+            if (p.odometer >= 0) lastOdo = Fmt.plain(p.odometer, 1)
         }
     }
 
@@ -151,7 +151,8 @@ fun ReminderEditor(nav: Navigator, vehicleId: Long, reminderId: Long?) {
             NumberField(
                 lastOdo, { lastOdo = it }, "At odometer",
                 suffix = "mi",
-                supporting = currentOdo?.let { "Current: ${Fmt.miles(it)}" }
+                supporting = currentOdo?.let { "Current: ${Fmt.miles(it)}" },
+                decimals = 1
             )
             // Preview of the next due point.
             val preview = runCatching {
@@ -173,7 +174,8 @@ fun ReminderEditor(nav: Navigator, vehicleId: Long, reminderId: Long?) {
             NumberField(
                 dueOdo, { dueOdo = it }, "Due at odometer",
                 suffix = "mi",
-                supporting = currentOdo?.let { "Current: ${Fmt.miles(it)}" }
+                supporting = currentOdo?.let { "Current: ${Fmt.miles(it)}" },
+                decimals = 1
             )
         }
         PlainField(notes, { notes = it }, "Notes", singleLine = false)

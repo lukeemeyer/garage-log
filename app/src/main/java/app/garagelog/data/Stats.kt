@@ -14,19 +14,29 @@ data class MpgPoint(
 }
 
 data class VehicleStats(
+    /** Highest odometer on any record, whatever the date range. */
     val currentOdometer: Double?,
+    /** Miles between the first and last odometer logged in the range. */
     val milesTracked: Double?,
     val fuelCost: Double,
     val serviceCost: Double,
+    /** Expenses without the vehicle purchase. */
     val expenseCost: Double,
+    /** What the vehicle cost to buy, if logged as a "Vehicle purchase" expense. */
+    val purchaseCost: Double,
     val gallons: Double,
     val fillUps: Int,
+    val serviceCount: Int,
+    val expenseCount: Int,
     val averageMpg: Double?,
     val lastMpg: Double?,
+    /** Running costs per mile: fuel, service and expenses, not the purchase. */
     val costPerMile: Double?,
     val mpgPoints: List<MpgPoint>
 ) {
+    /** Running costs (everything except the purchase). */
     val totalCost: Double get() = fuelCost + serviceCost + expenseCost
+    val totalWithPurchase: Double get() = totalCost + purchaseCost
 }
 
 /**
@@ -61,32 +71,144 @@ fun computeStats(
     fills: List<FuelEntry>,
     services: List<ServiceRecord>,
     expenses: List<Expense> = emptyList(),
-    readings: List<OdometerReading> = emptyList()
+    readings: List<OdometerReading> = emptyList(),
+    range: DayRange = DayRange.ALL
 ): VehicleStats {
-    val points = computeMpg(fills)
-    val odometers = fills.map { it.odometer } + services.map { it.odometer } +
+    // MPG needs every fill-up so tanks that started before the range still count.
+    val points = computeMpg(fills).filter { it.date in range }
+    val allOdometers = fills.map { it.odometer } + services.map { it.odometer } +
         expenses.mapNotNull { it.odometer } + readings.map { it.odometer }
+    val f = fills.filter { it.date in range }
+    val s = services.filter { it.date in range }
+    val e = expenses.filter { it.date in range }
+    val rd = readings.filter { it.date in range }
+    val odometers = f.map { it.odometer } + s.map { it.odometer } + e.mapNotNull { it.odometer } + rd.map { it.odometer }
     val maxOdo = odometers.maxOrNull()
     val minOdo = odometers.minOrNull()
     val milesTracked = if (maxOdo != null && minOdo != null && maxOdo > minOdo) maxOdo - minOdo else null
-    val fuelCost = fills.sumOf { it.total }
-    val serviceCost = services.sumOf { it.total }
-    val expenseCost = expenses.sumOf { it.amount }
+    val fuelCost = f.sumOf { it.total }
+    val serviceCost = s.sumOf { it.total }
+    val (purchases, running) = e.partition { DefaultTypes.isPurchase(it.category) }
+    val expenseCost = running.sumOf { it.amount }
     val segMiles = points.sumOf { it.miles }
     val segGallons = points.sumOf { it.gallons }
     return VehicleStats(
-        currentOdometer = maxOdo,
+        currentOdometer = allOdometers.maxOrNull(),
         milesTracked = milesTracked,
         fuelCost = fuelCost,
         serviceCost = serviceCost,
         expenseCost = expenseCost,
-        gallons = fills.sumOf { it.gallons },
-        fillUps = fills.size,
+        purchaseCost = purchases.sumOf { it.amount },
+        gallons = f.sumOf { it.gallons },
+        fillUps = f.size,
+        serviceCount = s.size,
+        expenseCount = e.size,
         averageMpg = if (segGallons > 0.0) segMiles / segGallons else null,
         lastMpg = points.lastOrNull()?.mpg,
         costPerMile = if (milesTracked != null) (fuelCost + serviceCost + expenseCost) / milesTracked else null,
         mpgPoints = points
     )
+}
+
+// ---------------- Detail pages ----------------
+
+/** One month of spending, with the miles driven that month when they can be worked out. */
+data class MonthTotals(
+    val year: Int,
+    val month: Int,
+    val fuel: Double,
+    val service: Double,
+    val expenses: Double,
+    val purchase: Double,
+    val miles: Double?
+) {
+    val running: Double get() = fuel + service + expenses
+    val costPerMile: Double? get() = miles?.takeIf { it > 0.0 }?.let { running / it }
+}
+
+/** Every month from the first to the last record in the range, oldest first. */
+fun monthlyTotals(
+    fills: List<FuelEntry>,
+    services: List<ServiceRecord>,
+    expenses: List<Expense>,
+    readings: List<OdometerReading>,
+    range: DayRange = DayRange.ALL
+): List<MonthTotals> {
+    fun key(day: Long): Int = LocalDate.ofEpochDay(day).let { it.year * 12 + (it.monthValue - 1) }
+    val f = fills.filter { it.date in range }
+    val s = services.filter { it.date in range }
+    val e = expenses.filter { it.date in range }
+    val keys = (f.map { key(it.date) } + s.map { key(it.date) } + e.map { key(it.date) } +
+        readings.filter { it.date in range }.map { key(it.date) })
+    if (keys.isEmpty()) return emptyList()
+    // A fixed range (like a year) shows every month in it; an open one spans the records.
+    val first = range.start?.let { key(it) } ?: keys.min()
+    val last = range.end?.let { minOf(key(it), maxOf(keys.max(), key(today()))) } ?: keys.max()
+
+    val points = (fills.map { OdoPoint(it.date, it.odometer) } + services.map { OdoPoint(it.date, it.odometer) } +
+        expenses.mapNotNull { x -> x.odometer?.let { OdoPoint(x.date, it) } } + readings.map { OdoPoint(it.date, it.odometer) })
+    val maxByMonth = points.groupBy { key(it.date) }.mapValues { (_, v) -> v.maxOf { it.odometer } }
+
+    val fuelBy = f.groupBy { key(it.date) }.mapValues { (_, v) -> v.sumOf { it.total } }
+    val serviceBy = s.groupBy { key(it.date) }.mapValues { (_, v) -> v.sumOf { it.total } }
+    val (purch, run) = e.partition { DefaultTypes.isPurchase(it.category) }
+    val expBy = run.groupBy { key(it.date) }.mapValues { (_, v) -> v.sumOf { it.amount } }
+    val purchBy = purch.groupBy { key(it.date) }.mapValues { (_, v) -> v.sumOf { it.amount } }
+
+    return (first..last).map { k ->
+        val end = maxByMonth[k]
+        val before = maxByMonth.filterKeys { it < k }.maxByOrNull { it.key }?.value
+        val miles = if (end != null && before != null && end >= before) end - before else null
+        MonthTotals(
+            year = k / 12,
+            month = k % 12 + 1,
+            fuel = fuelBy[k] ?: 0.0,
+            service = serviceBy[k] ?: 0.0,
+            expenses = expBy[k] ?: 0.0,
+            purchase = purchBy[k] ?: 0.0,
+            miles = miles
+        )
+    }
+}
+
+/** A dated odometer value and where it came from. [readingId] is set for readings you entered. */
+data class OdoEntry(val date: Long, val odometer: Double, val source: String, val readingId: Long? = null)
+
+fun odometerTimeline(
+    fills: List<FuelEntry>,
+    services: List<ServiceRecord>,
+    expenses: List<Expense>,
+    readings: List<OdometerReading>,
+    range: DayRange = DayRange.ALL
+): List<OdoEntry> = (
+    fills.map { OdoEntry(it.date, it.odometer, it.station.ifBlank { "Fill-up" }) } +
+        services.map { OdoEntry(it.date, it.odometer, it.items.joinToString(", ") { i -> i.name }.ifBlank { "Service" }) } +
+        expenses.mapNotNull { x -> x.odometer?.let { OdoEntry(x.date, it, x.category) } } +
+        readings.map { OdoEntry(it.date, it.odometer, "Odometer reading", it.id) }
+    ).filter { it.date in range }
+    .sortedWith(compareByDescending<OdoEntry> { it.date }.thenByDescending { it.odometer })
+
+/** Average miles per day between the first and last entries, or null if under a day apart. */
+fun milesPerDay(timeline: List<OdoEntry>): Double? {
+    if (timeline.size < 2) return null
+    val first = timeline.minWith(compareBy<OdoEntry> { it.date }.thenBy { it.odometer })
+    val last = timeline.maxWith(compareBy<OdoEntry> { it.date }.thenBy { it.odometer })
+    val days = last.date - first.date
+    if (days < 1) return null
+    return (last.odometer - first.odometer).coerceAtLeast(0.0) / days
+}
+
+data class StationMpg(val station: String, val tanks: Int, val miles: Double, val gallons: Double) {
+    val mpg: Double get() = miles / gallons
+}
+
+/** Fuel economy grouped by the station of the fill-up that ended each tank. */
+fun mpgByStation(fills: List<FuelEntry>, points: List<MpgPoint>): List<StationMpg> {
+    val byId = fills.associateBy { it.id }
+    return points.groupBy { byId[it.fuelId]?.station?.trim()?.ifBlank { null } ?: "No station" }
+        .map { (name, ps) -> StationMpg(name, ps.size, ps.sumOf { it.miles }, ps.sumOf { it.gallons }) }
+        .filter { it.gallons > 0.0 }
+        .sortedByDescending { it.tanks }
 }
 
 // ---------------- Reminders ----------------

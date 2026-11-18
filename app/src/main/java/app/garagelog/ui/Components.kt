@@ -109,11 +109,13 @@ fun NumberField(
     prefix: String? = null,
     suffix: String? = null,
     supporting: String? = null,
-    decimal: Boolean = true
+    decimal: Boolean = true,
+    /** Most digits allowed after the decimal point; extra ones aren't typed. */
+    decimals: Int? = null
 ) {
     OutlinedTextField(
         value = value,
-        onValueChange = onValueChange,
+        onValueChange = { new -> if (decimals == null || Fmt.fitsDecimals(new, decimals)) onValueChange(new) },
         label = { Text(label) },
         singleLine = true,
         keyboardOptions = KeyboardOptions(

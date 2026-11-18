@@ -137,14 +137,7 @@ class Repository(private val context: Context) {
             item.copy(typeId = item.typeId ?: serviceTypes.firstOrNull { it.name.equals(item.name.trim(), ignoreCase = true) }?.id)
         }
         val id = tx { d ->
-            val cv = ContentValues().apply {
-                put("vehicle_id", s.vehicleId)
-                put("date", s.date)
-                put("odometer", s.odometer)
-                put("shop", s.shop)
-                put("notes", s.notes)
-            }
-            val newId = upsert("services", s.id, cv)
+            val newId = upsert("services", s.id, s.toValues())
             d.delete("service_items", "service_id = ?", arrayOf(newId.toString()))
             for (item in items) d.insertOrThrow("service_items", null, item.toValues(newId))
             newId
@@ -498,14 +491,7 @@ class Repository(private val context: Context) {
             for (st in s.stations) d.insertOrThrow("stations", null, st.toValues().withId(st.id))
             for (v in s.vehicles) d.insertOrThrow("vehicles", null, v.toValues().withId(v.id))
             for (sv in s.services) {
-                d.insertOrThrow("services", null, ContentValues().apply {
-                    put("id", sv.id)
-                    put("vehicle_id", sv.vehicleId)
-                    put("date", sv.date)
-                    put("odometer", sv.odometer)
-                    put("shop", sv.shop)
-                    put("notes", sv.notes)
-                })
+                d.insertOrThrow("services", null, sv.toValues().withId(sv.id))
                 for (item in sv.items) d.insertOrThrow("service_items", null, item.toValues(sv.id))
             }
             for (e in s.expenses) d.insertOrThrow("expenses", null, e.toValues().withId(e.id))
@@ -524,26 +510,57 @@ class Repository(private val context: Context) {
         bump()
     }
 
-    /** Adds records in bulk (Drivvo import). Returns nothing; ids are assigned fresh. */
-    fun importRecords(fuel: List<FuelEntry>, services: List<ServiceRecord>, expenses: List<Expense>, readings: List<OdometerReading>) {
+    data class ImportResult(val added: Int, val duplicates: Int)
+
+    /**
+     * Adds records in bulk (Drivvo import); ids are assigned fresh. Records already in the
+     * app (same vehicle, date and odometer, or same date, category and amount for an
+     * expense without one) are skipped, so importing the same file twice is harmless.
+     */
+    fun importRecords(fuel: List<FuelEntry>, services: List<ServiceRecord>, expenses: List<Expense>, readings: List<OdometerReading>): ImportResult {
+        var added = 0
+        var dupes = 0
+        val vehicleIds = (fuel.map { it.vehicleId } + services.map { it.vehicleId } +
+            expenses.map { it.vehicleId } + readings.map { it.vehicleId }).distinct()
         tx { d ->
-            for (f in fuel) d.insertOrThrow("fuel", null, f.toValues())
-            for (s in services) {
-                val sid = d.insertOrThrow("services", null, ContentValues().apply {
-                    put("vehicle_id", s.vehicleId)
-                    put("date", s.date)
-                    put("odometer", s.odometer)
-                    put("shop", s.shop)
-                    put("notes", s.notes)
-                })
-                for (item in s.items) d.insertOrThrow("service_items", null, item.toValues(sid))
+            val haveFuel = HashSet<String>()
+            val haveService = HashSet<String>()
+            val haveExpense = HashSet<String>()
+            val haveReading = HashSet<String>()
+            for (v in vehicleIds) {
+                this@Repository.fuel(v).forEach { haveFuel.add(odoKey(v, it.date, it.odometer)) }
+                this@Repository.services(v).forEach { haveService.add(odoKey(v, it.date, it.odometer)) }
+                this@Repository.expenses(v).forEach { haveExpense.add(expenseKey(it)) }
+                this@Repository.readings(v).forEach { haveReading.add(odoKey(v, it.date, it.odometer)) }
             }
-            for (e in expenses) d.insertOrThrow("expenses", null, e.toValues())
-            for (r in readings) d.insertOrThrow("odometer_readings", null, r.toValues())
+            for (f in fuel) {
+                if (!haveFuel.add(odoKey(f.vehicleId, f.date, f.odometer))) { dupes++; continue }
+                d.insertOrThrow("fuel", null, f.toValues()); added++
+            }
+            for (s in services) {
+                if (!haveService.add(odoKey(s.vehicleId, s.date, s.odometer))) { dupes++; continue }
+                val sid = d.insertOrThrow("services", null, s.toValues())
+                for (item in s.items) d.insertOrThrow("service_items", null, item.toValues(sid))
+                added++
+            }
+            for (e in expenses) {
+                if (!haveExpense.add(expenseKey(e))) { dupes++; continue }
+                d.insertOrThrow("expenses", null, e.toValues()); added++
+            }
+            for (r in readings) {
+                if (!haveReading.add(odoKey(r.vehicleId, r.date, r.odometer))) { dupes++; continue }
+                d.insertOrThrow("odometer_readings", null, r.toValues()); added++
+            }
         }
-        (fuel.map { it.vehicleId } + services.map { it.vehicleId }).distinct().forEach { fillMissingReminderOdometers(it) }
+        vehicleIds.forEach { fillMissingReminderOdometers(it) }
         bump()
+        return ImportResult(added, dupes)
     }
+
+    private fun odoKey(vehicleId: Long, date: Long, odometer: Double) = "$vehicleId|$date|${Round.odometer(odometer)}"
+
+    private fun expenseKey(e: Expense) =
+        "${e.vehicleId}|${e.date}|${e.odometer?.let { Round.odometer(it) }}|${e.category.trim().lowercase()}|${Round.money(e.amount)}"
 
     // ---------------- Internals ----------------
 
@@ -582,10 +599,10 @@ class Repository(private val context: Context) {
     private fun FuelEntry.toValues() = ContentValues().apply {
         put("vehicle_id", vehicleId)
         put("date", date)
-        put("odometer", odometer)
-        put("gallons", gallons)
-        put("price", pricePerGallon)
-        put("total", total)
+        put("odometer", Round.odometer(odometer))
+        put("gallons", Round.gallons(gallons))
+        put("price", Round.price(pricePerGallon))
+        put("total", Round.money(total))
         put("full_tank", if (fullTank) 1 else 0)
         put("missed_previous", if (missedPrevious) 1 else 0)
         put("station", station)
@@ -593,20 +610,28 @@ class Repository(private val context: Context) {
         put("notes", notes)
     }
 
+    private fun ServiceRecord.toValues() = ContentValues().apply {
+        put("vehicle_id", vehicleId)
+        put("date", date)
+        put("odometer", Round.odometer(odometer))
+        put("shop", shop)
+        put("notes", notes)
+    }
+
     private fun ServiceItem.toValues(serviceId: Long) = ContentValues().apply {
         put("service_id", serviceId)
         put("name", name)
-        put("cost", cost)
+        put("cost", Round.money(cost))
         putOrNull("type_id", typeId)
     }
 
     private fun Expense.toValues() = ContentValues().apply {
         put("vehicle_id", vehicleId)
         put("date", date)
-        putOrNull("odometer", odometer)
+        putOrNull("odometer", odometer?.let { Round.odometer(it) })
         putOrNull("type_id", typeId)
         put("category", category)
-        put("amount", amount)
+        put("amount", Round.money(amount))
         put("notes", notes)
     }
 
@@ -627,9 +652,9 @@ class Repository(private val context: Context) {
         putOrNull("interval_amount", intervalAmount)
         putOrNull("interval_unit", intervalUnit?.name)
         putOrNull("last_done_date", lastDoneDate)
-        putOrNull("last_done_odometer", lastDoneOdometer)
+        putOrNull("last_done_odometer", lastDoneOdometer?.let { Round.odometer(it) })
         putOrNull("due_date", dueDate)
-        putOrNull("due_odometer", dueOdometer)
+        putOrNull("due_odometer", dueOdometer?.let { Round.odometer(it) })
         put("notes", notes)
     }
 
@@ -663,7 +688,7 @@ class Repository(private val context: Context) {
     private fun OdometerReading.toValues() = ContentValues().apply {
         put("vehicle_id", vehicleId)
         put("date", date)
-        put("odometer", odometer)
+        put("odometer", Round.odometer(odometer))
     }
 }
 

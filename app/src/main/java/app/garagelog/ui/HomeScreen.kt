@@ -32,6 +32,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -71,6 +72,11 @@ fun HomeScreen(nav: Navigator) {
             TopAppBar(
                 title = { Text("Glovebox") },
                 actions = {
+                    if (rows.isNotEmpty()) {
+                        IconButton(onClick = { nav.go(Screen.Search(null)) }) {
+                            Icon(Icons.Filled.Search, contentDescription = "Search all vehicles")
+                        }
+                    }
                     IconButton(onClick = { nav.go(Screen.Settings) }) {
                         Icon(Icons.Filled.Settings, contentDescription = "Settings and backups")
                     }

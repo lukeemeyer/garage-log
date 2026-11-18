@@ -180,8 +180,25 @@ object DefaultTypes {
         e("Car wash"),
         e("Accessories"),
         e("Fines"),
+        e("Vehicle purchase"),
         e("Other")
     )
+
+    /** What you paid for the vehicle: kept as a record, but not a running cost. */
+    fun isPurchase(category: String): Boolean =
+        category.trim().lowercase() in setOf("vehicle purchase", "purchase", "car purchase", "purchase price")
+}
+
+/** How many decimals each kind of number keeps. Applied on every save and import. */
+object Round {
+    fun odometer(v: Double): Double = to(v, 1)
+    fun gallons(v: Double): Double = to(v, 3)
+    fun price(v: Double): Double = to(v, 2)
+    fun money(v: Double): Double = to(v, 2)
+
+    fun to(v: Double, decimals: Int): Double =
+        if (v.isNaN() || v.isInfinite()) v
+        else java.math.BigDecimal.valueOf(v).setScale(decimals, java.math.RoundingMode.HALF_UP).toDouble()
 }
 
 /** A fluid with its type and how much it takes; labels are what's stored. */
