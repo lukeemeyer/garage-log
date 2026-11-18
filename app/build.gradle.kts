@@ -10,6 +10,9 @@ plugins {
 val keystorePath: String? = System.getenv("GARAGELOG_KEYSTORE_PATH")
 val keystorePassword: String? = System.getenv("GARAGELOG_KEYSTORE_PASSWORD")
 
+// GitHub's run number makes every build a newer version, so it installs as an update.
+val buildNumber: Int = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1
+
 android {
     namespace = "app.garagelog"
     compileSdk = 35
@@ -18,8 +21,8 @@ android {
         applicationId = "app.garagelog"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = buildNumber
+        versionName = "1.0.$buildNumber"
     }
 
     signingConfigs {

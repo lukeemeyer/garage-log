@@ -22,11 +22,14 @@ no internet permission, so it can't send anything anywhere.
 
 ## Getting the app (GitHub builds it)
 
-Every push to `main` makes GitHub build a signed APK. To install it:
+Every push to `main` makes GitHub build a signed APK and publish it as a release.
+To install or update, on your phone:
 
-1. Open the repo on GitHub, tap **Actions**, then the newest **Build APK** run with a green check.
-2. Under **Artifacts**, download **garage-log-apk**. It's a zip with the APK inside.
-3. Open the APK on your phone and allow installing from that source when Android asks.
+1. Open **github.com/lukeemeyer/garage-log/releases/latest** (signed in to GitHub).
+2. Tap the `.apk` file under **Assets**.
+3. Open it and allow installing from your browser when Android asks.
+
+The newest APK is also kept on the `apk` branch as `garage-log.apk`.
 
 Updates install right over the previous version and keep your data, as long as they're signed
 with the same key.

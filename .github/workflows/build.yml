@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -48,9 +48,27 @@ jobs:
           mkdir -p out
           cp app/build/outputs/apk/release/app-release.apk "out/garage-log-build-${GITHUB_RUN_NUMBER}.apk"
 
-      - uses: actions/upload-artifact@v7
+      - name: Publish as a release
         if: env.SIGNED == 'true'
-        with:
-          name: garage-log-apk
-          path: out/*.apk
-          retention-days: 30
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "build-${GITHUB_RUN_NUMBER}" "out/garage-log-build-${GITHUB_RUN_NUMBER}.apk" \
+            --target "$GITHUB_SHA" \
+            --title "Garage Log build ${GITHUB_RUN_NUMBER}" \
+            --notes "Signed APK built from ${GITHUB_SHA::7}. Open the .apk on your phone to install or update." \
+            --latest
+
+      - name: Publish to the apk branch
+        if: env.SIGNED == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir apk-branch && cd apk-branch
+          git init -q -b apk
+          cp ../out/*.apk garage-log.apk
+          echo "Build ${GITHUB_RUN_NUMBER} from ${GITHUB_SHA}" > BUILD.txt
+          git add garage-log.apk BUILD.txt
+          git -c user.name="github-actions" -c user.email="github-actions@users.noreply.github.com" \
+            commit -q -m "APK build ${GITHUB_RUN_NUMBER}"
+          git push -q --force "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" apk
