@@ -38,7 +38,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import app.garagelog.Graph
 import app.garagelog.data.IntervalUnit
@@ -59,14 +58,12 @@ private data class CustomRow(val key: Long, val label: String, val value: String
 @Composable
 fun SpecsEditor(nav: Navigator, vehicleId: Long) {
     val repo = Graph.repo
-    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val vehicle = remember(vehicleId) { repo.vehicle(vehicleId) }
     val existing = remember(vehicleId) { repo.specs(vehicleId) }
-    val preset = remember { SpecFields.SECTIONS.flatMap { (section, labels) -> labels.map { section to it } } }
-    val presetLabels = remember { preset.map { it.second }.toSet() }
+    val presetLabels = remember { SpecFields.ALL_LABELS.keys }
 
-    // Preset field values keyed by label.
+    // Preset values keyed by label (fluids use two labels: type and capacity).
     val values = remember {
         mutableStateMapOf<String, String>().apply {
             existing.filter { it.label in presetLabels }.forEach { put(it.label, it.value) }
@@ -81,14 +78,25 @@ fun SpecsEditor(nav: Navigator, vehicleId: Long) {
     var looking by remember { mutableStateOf(false) }
     var note by remember { mutableStateOf<String?>(null) }
 
+    AccentTheme(Accents.Overview) {
     EditorScaffold(
         title = "Specs",
+        accent = Accents.Overview,
         onClose = { nav.back() },
         onSave = {
-            val out = preset.mapNotNull { (section, label) ->
-                values[label]?.trim()?.takeIf { it.isNotEmpty() }?.let { Spec(vehicleId = vehicleId, section = section, label = label, value = it) }
-            } + custom.filter { it.label.isNotBlank() && it.value.isNotBlank() }.map {
-                Spec(vehicleId = vehicleId, section = SpecFields.CUSTOM_SECTION, label = it.label.trim(), value = it.value.trim())
+            val out = mutableListOf<Spec>()
+            fun add(label: String) {
+                val v = values[label]?.trim().orEmpty()
+                if (v.isNotEmpty()) out.add(Spec(vehicleId = vehicleId, section = SpecFields.ALL_LABELS[label] ?: SpecFields.CUSTOM_SECTION, label = label, value = v))
+            }
+            SpecFields.SECTIONS.first { it.first == "Engine" }.second.forEach { add(it) }
+            SpecFields.FLUIDS.forEach { f ->
+                add(f.typeLabel)
+                f.capacityLabel?.let { add(it) }
+            }
+            SpecFields.SECTIONS.filter { it.first != "Engine" }.forEach { (_, labels) -> labels.forEach { add(it) } }
+            custom.filter { it.label.isNotBlank() && it.value.isNotBlank() }.forEach {
+                out.add(Spec(vehicleId = vehicleId, section = SpecFields.CUSTOM_SECTION, label = it.label.trim(), value = it.value.trim()))
             }
             repo.saveSpecs(vehicleId, out)
             nav.back()
@@ -96,41 +104,43 @@ fun SpecsEditor(nav: Navigator, vehicleId: Long) {
         onDelete = null
     ) {
         SubText("Fill in what you know; blank fields are skipped. Tap a value on the Overview to copy it.")
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            val vin = vehicle?.vin.orEmpty()
-            if (vin.length == 17) {
-                OutlinedButton(enabled = !looking, onClick = {
-                    looking = true
-                    scope.launch {
-                        val result = withContext(Dispatchers.IO) { runCatching { VinDecoder.decode(vin) } }
-                        looking = false
-                        result.onSuccess { r ->
-                            var added = 0
-                            r.specs.forEach { s ->
-                                if (values[s.label].isNullOrBlank()) {
-                                    values[s.label] = s.value
-                                    added++
-                                }
+        val vin = vehicle?.vin.orEmpty()
+        if (vin.length == 17) {
+            OutlinedButton(enabled = !looking, onClick = {
+                looking = true
+                scope.launch {
+                    val result = withContext(Dispatchers.IO) { runCatching { VinDecoder.decode(vin) } }
+                    looking = false
+                    result.onSuccess { r ->
+                        var added = 0
+                        r.specs.forEach { s ->
+                            if (values[s.label].isNullOrBlank()) {
+                                values[s.label] = s.value
+                                added++
                             }
-                            note = if (added == 0) "Nothing new from the VIN." else "Filled in $added field${if (added == 1) "" else "s"} from the VIN."
-                        }.onFailure { note = "Couldn't look up the VIN (${it.message ?: "no connection"})." }
-                    }
-                }) { Text(if (looking) "Looking…" else "Fill from VIN") }
-            }
-            OutlinedButton(onClick = {
-                val engine = values["Engine"].orEmpty()
-                openWebSearch(context, listOfNotNull(vehicle?.year?.toString(), vehicle?.make, vehicle?.model, engine, "oil capacity filter specs")
-                    .filter { it.isNotBlank() }.joinToString(" "))
-            }) { Text("Search the web") }
+                        }
+                        note = if (added == 0) "Nothing new from the VIN." else "Filled in $added field${if (added == 1) "" else "s"} from the VIN."
+                    }.onFailure { note = "Couldn't look up the VIN (${it.message ?: "no connection"})." }
+                }
+            }) { Text(if (looking) "Looking…" else "Fill engine details from VIN") }
         }
         note?.let { SubText(it) }
 
-        SpecFields.SECTIONS.forEach { (section, labels) ->
-            SectionTitle(section)
-            labels.forEach { label ->
-                PlainField(values[label] ?: "", { values[label] = it }, label)
+        SpecFields.SECTIONS.first { it.first == "Engine" }.let { (name, labels) -> SpecSection(name, labels, values) }
+
+        SectionTitle(SpecFields.FLUIDS_SECTION)
+        SpecFields.FLUIDS.forEach { f ->
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                PlainField(values[f.typeLabel] ?: "", { values[f.typeLabel] = it }, f.name, modifier = Modifier.weight(1.4f))
+                val cap = f.capacityLabel
+                if (cap != null) {
+                    PlainField(values[cap] ?: "", { values[cap] = it }, "Capacity", modifier = Modifier.weight(1f))
+                }
             }
         }
+        SubText("Type in the first box (e.g. 0W-20 full synthetic), amount in the second (e.g. 6.0 qt).")
+
+        SpecFields.SECTIONS.filter { it.first != "Engine" }.forEach { (name, labels) -> SpecSection(name, labels, values) }
 
         SectionTitle("Your own fields")
         custom.forEachIndexed { index, row ->
@@ -149,6 +159,13 @@ fun SpecsEditor(nav: Navigator, vehicleId: Long) {
             nextKey += 1
         }) { Text("+ Add a field") }
     }
+    }
+}
+
+@Composable
+private fun SpecSection(name: String, labels: List<String>, values: MutableMap<String, String>) {
+    SectionTitle(name)
+    labels.forEach { label -> PlainField(values[label] ?: "", { values[label] = it }, label) }
 }
 
 // ---------------- Types ----------------
@@ -183,8 +200,8 @@ fun TypesScreen(nav: Navigator) {
         ) {
             item {
                 SubText(
-                    "These show up as quick picks when you log work or expenses. A default interval is used " +
-                        "when you add reminders. Deleting a type keeps your past records."
+                    "These show up as quick picks when you log work or expenses. A service's interval is used " +
+                        "when you add reminders for it. Deleting a type keeps your past records."
                 )
             }
             item { SectionTitle("Service types") }
@@ -234,7 +251,7 @@ private fun TypeRow(t: ItemType, onEdit: () -> Unit, onDelete: () -> Unit) {
     ) {
         Column(Modifier.weight(1f)) {
             Text(t.name, style = MaterialTheme.typography.bodyLarge)
-            SubText(intervalText(t.intervalMiles, t.intervalAmount, t.intervalUnit) ?: "No default interval")
+            if (t.kind == TypeKind.SERVICE) SubText(intervalText(t.intervalMiles, t.intervalAmount, t.intervalUnit) ?: "No default interval")
         }
         IconButton(onClick = onDelete) { Icon(Icons.Filled.Delete, contentDescription = "Delete ${t.name}") }
     }
@@ -257,19 +274,20 @@ fun TypeDialog(kind: TypeKind, existing: ItemType?, onSave: (ItemType) -> Unit, 
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 PlainField(name, { name = it }, "Name")
-                SubText("Default interval (optional)")
-                if (kind == TypeKind.SERVICE) NumberField(miles, { miles = it }, "Every", suffix = "mi")
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    NumberField(amount, { amount = it }, if (kind == TypeKind.SERVICE) "Or every" else "Every",
-                        modifier = Modifier.weight(1f), decimal = false)
-                    DropdownField(
-                        label = "",
-                        options = IntervalUnit.values().toList(),
-                        selected = unit,
-                        optionLabel = { it.plural },
-                        onSelect = { unit = it },
-                        modifier = Modifier.weight(1f)
-                    )
+                if (kind == TypeKind.SERVICE) {
+                    SubText("Reminder interval (optional), whichever comes first")
+                    NumberField(miles, { miles = it }, "Every", suffix = "mi")
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        NumberField(amount, { amount = it }, "Or every", modifier = Modifier.weight(1f), decimal = false)
+                        DropdownField(
+                            label = "",
+                            options = IntervalUnit.values().toList(),
+                            selected = unit,
+                            optionLabel = { it.plural },
+                            onSelect = { unit = it },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
                 }
             }
         },
@@ -286,8 +304,8 @@ fun TypeDialog(kind: TypeKind, existing: ItemType?, onSave: (ItemType) -> Unit, 
                         (existing ?: ItemType(kind = kind, name = n)).copy(
                             name = n,
                             intervalMiles = if (kind == TypeKind.SERVICE) m else null,
-                            intervalAmount = a,
-                            intervalUnit = if (a != null) unit else null
+                            intervalAmount = if (kind == TypeKind.SERVICE) a else null,
+                            intervalUnit = if (kind == TypeKind.SERVICE && a != null) unit else null
                         )
                     )
                 }

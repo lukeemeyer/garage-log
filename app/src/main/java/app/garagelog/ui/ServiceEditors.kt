@@ -115,6 +115,7 @@ fun ServiceEditor(nav: Navigator, vehicleId: Long, serviceId: Long?) {
 
     EditorScaffold(
         title = if (existing == null) "Add service" else "Edit service",
+        accent = Accents.Service,
         onClose = { nav.back() },
         onSave = {
             val record = buildRecord()
@@ -278,6 +279,7 @@ fun ExpenseEditor(nav: Navigator, vehicleId: Long, expenseId: Long?) {
 
     EditorScaffold(
         title = if (existing == null) "Add expense" else "Edit expense",
+        accent = Accents.Expenses,
         onClose = { nav.back() },
         onSave = {
             val e = buildExpense()

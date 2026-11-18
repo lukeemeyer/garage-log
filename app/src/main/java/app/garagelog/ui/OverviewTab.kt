@@ -2,16 +2,13 @@
 
 package app.garagelog.ui
 
-import android.Manifest
-import android.content.pm.PackageManager
-import android.os.Build
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -24,7 +21,6 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -35,24 +31,24 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.core.content.ContextCompat
 import app.garagelog.Graph
 import app.garagelog.data.DueState
 import app.garagelog.data.MpgPoint
 import app.garagelog.data.OdometerReading
-import app.garagelog.data.Reminder
 import app.garagelog.data.SpecFields
 import app.garagelog.data.Vehicle
-import app.garagelog.data.completeReminder
 import app.garagelog.data.computeStats
-import app.garagelog.data.intervalText
 import app.garagelog.data.odometerWarning
 import app.garagelog.data.reminderState
 import app.garagelog.data.today
+import java.time.LocalDate
 import java.util.Locale
 
 @Composable
@@ -62,11 +58,21 @@ fun OverviewTab(nav: Navigator, vehicle: Vehicle, rev: Int) {
     val vid = vehicle.id
     val now = today()
     val odo = remember(rev, vid) { repo.currentOdometer(vid) }
-    val reminders = remember(rev, vid) {
-        repo.reminders(vid).sortedWith(compareBy({ reminderState(it, now, odo).ordinal }, { it.dueDate ?: Long.MAX_VALUE }))
+    val fuel = remember(rev, vid) { repo.fuel(vid) }
+    val services = remember(rev, vid) { repo.services(vid) }
+    val expenses = remember(rev, vid) { repo.expenses(vid) }
+    val stats = remember(rev, vid) { computeStats(fuel, services, expenses, repo.readings(vid)) }
+    val thisYear = remember(rev, vid) {
+        val y = LocalDate.now().year
+        fun inYear(day: Long) = LocalDate.ofEpochDay(day).year == y
+        fuel.filter { inYear(it.date) }.sumOf { it.total } +
+            services.filter { inYear(it.date) }.sumOf { it.total } +
+            expenses.filter { inYear(it.date) }.sumOf { it.amount }
     }
-    val stats = remember(rev, vid) {
-        computeStats(repo.fuel(vid), repo.services(vid), repo.expenses(vid), repo.readings(vid))
+    val attention = remember(rev, vid) {
+        repo.reminders(vid).map { it to reminderState(it, now, odo) }
+            .filter { it.second != DueState.OK }
+            .sortedBy { it.second.ordinal }
     }
     val specs = remember(rev, vid) { repo.specs(vid) }
     val types = remember(rev) { repo.allTypes().associateBy { it.id } }
@@ -76,249 +82,180 @@ fun OverviewTab(nav: Navigator, vehicle: Vehicle, rev: Int) {
     }
 
     var showOdoDialog by remember { mutableStateOf(false) }
-    var confirmDone by remember { mutableStateOf<Reminder?>(null) }
-    var showAllReminders by remember { mutableStateOf(false) }
     var showAllLastDone by remember { mutableStateOf(false) }
-    var notificationsOn by remember {
-        mutableStateOf(
-            Build.VERSION.SDK_INT < 33 ||
-                ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) ==
-                PackageManager.PERMISSION_GRANTED
-        )
-    }
-    val notifLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        notificationsOn = granted
-    }
 
     Column(
         Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // ---- Odometer ----
-        SectionTitle("Odometer")
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(
-                odo?.let { Fmt.miles(it) } ?: "No readings yet",
-                style = MaterialTheme.typography.headlineSmall,
-                modifier = Modifier.weight(1f)
-            )
-            OutlinedButton(onClick = { showOdoDialog = true }) { Text("Update") }
+        // ---- Headline numbers ----
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            StatTile("Odometer", odo?.let { Fmt.odo(it) } ?: "—", "Tap to update", Accents.Overview, onClick = { showOdoDialog = true })
+            StatTile("Average MPG", stats.averageMpg?.let { String.format(Locale.US, "%.1f", it) } ?: "—",
+                stats.lastMpg?.let { "Last tank ${String.format(Locale.US, "%.1f", it)}" } ?: "Needs 2 full tanks", Accents.Fuel)
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            StatTile("Cost per mile", stats.costPerMile?.let { String.format(Locale.US, "$%.2f", it) } ?: "—",
+                "Fuel, service & expenses", Accents.Expenses)
+            StatTile("Spent this year", Fmt.money(thisYear), "All time ${Fmt.money(stats.totalCost)}", Accents.Service)
         }
 
-        // ---- Reminders ----
-        SectionTitle("Reminders")
-        if (!notificationsOn && reminders.isNotEmpty()) {
+        // ---- Only what needs attention ----
+        if (attention.isNotEmpty()) {
             Card(
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.secondaryContainer),
-                modifier = Modifier
+                Modifier
                     .fillMaxWidth()
-                    .padding(bottom = 8.dp)
+                    .clickable { nav.go(Screen.Reminders(vid)) },
+                colors = CardDefaults.cardColors(
+                    containerColor = MaterialTheme.colorScheme.error.copy(alpha = 0.12f).compositeOver(MaterialTheme.colorScheme.surfaceContainerHigh)
+                )
             ) {
-                Column(Modifier.padding(12.dp)) {
-                    Text("Turn on notifications so overdue reminders can alert you.")
-                    TextButton(onClick = { notifLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) }) {
-                        Text("Turn on")
+                Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Coming up", style = MaterialTheme.typography.titleMedium)
+                    attention.take(3).forEach { (r, state) ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(r.title, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+                            Text(
+                                if (state == DueState.OVERDUE) "Overdue" else "Due soon",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = if (state == DueState.OVERDUE) MaterialTheme.colorScheme.error else Accents.Fuel
+                            )
+                        }
                     }
+                    SubText(if (attention.size > 3) "and ${attention.size - 3} more · tap to see reminders" else "Tap to see reminders")
                 }
             }
         }
-        if (reminders.isEmpty()) {
-            SubText("No reminders yet. Start with the usual service intervals, or add your own.")
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TextButton(onClick = { repo.addDefaultReminders(vid) }) { Text("Add usual intervals") }
-                TextButton(onClick = { nav.go(Screen.EditReminder(vid, null)) }) { Text("+ Custom") }
-            }
-        } else {
-            val shown = if (showAllReminders) reminders else reminders.take(4)
-            shown.forEach { r ->
-                ReminderCard(r, now, odo, onOpen = { nav.go(Screen.EditReminder(vid, r.id)) }, onDone = { confirmDone = r })
-                Spacer(Modifier.height(8.dp))
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (reminders.size > 4) {
-                    TextButton(onClick = { showAllReminders = !showAllReminders }) {
-                        Text(if (showAllReminders) "Show fewer" else "Show all ${reminders.size}")
+
+        // ---- Specs ----
+        OverviewCard("Specs", action = if (specs.isEmpty()) "Add" else "Edit", onAction = { nav.go(Screen.EditSpecs(vid)) }) {
+            if (specs.isEmpty()) {
+                SubText("Oil and fluid capacities, filter part numbers, tire and wiper sizes. Everything you look up at the parts counter.")
+            } else {
+                val byLabel = specs.associateBy { it.label }
+                val fluids = SpecFields.FLUIDS.mapNotNull { f ->
+                    val type = byLabel[f.typeLabel]?.value
+                    val cap = f.capacityLabel?.let { byLabel[it]?.value }
+                    if (type == null && cap == null) null else f.name to listOfNotNull(type, cap).joinToString(" · ")
+                }
+                val fluidLabels = SpecFields.FLUIDS.flatMap { listOfNotNull(it.typeLabel, it.capacityLabel) }.toSet()
+                val others = specs.filter { it.label !in fluidLabels }
+                    .groupBy { SpecFields.ALL_LABELS[it.label] ?: it.section }
+                val order = SpecFields.ORDER
+                val sections = (others.keys + if (fluids.isNotEmpty()) listOf(SpecFields.FLUIDS_SECTION) else emptyList())
+                    .distinct()
+                    .sortedBy { order.indexOf(it).let { i -> if (i < 0) order.size else i } }
+                sections.forEach { section ->
+                    Text(
+                        section,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = Accents.Overview,
+                        modifier = Modifier.padding(top = 6.dp, bottom = 2.dp)
+                    )
+                    val rows = if (section == SpecFields.FLUIDS_SECTION) fluids else others[section].orEmpty().map { it.label to it.value }
+                    rows.forEach { (label, value) ->
+                        Row(
+                            Modifier
+                                .fillMaxWidth()
+                                .clickable { copyToClipboard(context, label, value) }
+                                .padding(vertical = 4.dp)
+                        ) {
+                            Text(label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.weight(1f))
+                            Text(value, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1.3f))
+                        }
                     }
                 }
-                TextButton(onClick = { nav.go(Screen.EditReminder(vid, null)) }) { Text("+ Add reminder") }
+                SubText("Tap a value to copy it.")
             }
         }
 
         // ---- Last done ----
         if (lastDone.isNotEmpty()) {
-            SectionTitle("Last done")
-            val shown = if (showAllLastDone) lastDone else lastDone.take(5)
-            shown.forEach { (type, p) ->
-                val ago = now - p.date
-                val parts = buildList {
-                    add(Fmt.date(p.date) + " (" + agoText(ago) + ")")
-                    if (p.odometer >= 0) {
-                        val since = odo?.let { it - p.odometer }
-                        add(Fmt.miles(p.odometer) + (if (since != null && since > 0) " · ${Fmt.miles(since)} ago" else ""))
-                    }
-                }
-                Column(Modifier.padding(vertical = 4.dp)) {
-                    Text(type.name, style = MaterialTheme.typography.bodyLarge)
-                    SubText(parts.joinToString(" · "))
-                }
-            }
-            if (lastDone.size > 5) {
-                TextButton(onClick = { showAllLastDone = !showAllLastDone }) {
-                    Text(if (showAllLastDone) "Show fewer" else "Show all ${lastDone.size}")
-                }
-            }
-        }
-
-        // ---- Stats ----
-        SectionTitle("Fuel economy & costs")
-        InfoRow("Average", stats.averageMpg?.let { Fmt.mpg(it) } ?: "—")
-        InfoRow("Last full tank", stats.lastMpg?.let { Fmt.mpg(it) } ?: "—")
-        if (stats.mpgPoints.size >= 2) {
-            MpgChart(stats.mpgPoints)
-        } else {
-            SubText("MPG appears after two full-tank fill-ups.")
-        }
-        InfoRow("Fuel", Fmt.money(stats.fuelCost))
-        InfoRow("Service", Fmt.money(stats.serviceCost))
-        InfoRow("Expenses", Fmt.money(stats.expenseCost))
-        InfoRow("Total", Fmt.money(stats.totalCost))
-        InfoRow("Cost per mile", stats.costPerMile?.let { Fmt.perMile(it) } ?: "—")
-        InfoRow("Miles tracked", stats.milesTracked?.let { Fmt.miles(it) } ?: "—")
-        InfoRow("Fill-ups", "${stats.fillUps} · " + String.format(Locale.US, "%,.1f gal", stats.gallons))
-
-        // ---- Specs ----
-        SectionTitle("Specs")
-        if (specs.isEmpty()) {
-            SubText("Oil capacity, filter part numbers, tire and wiper sizes… everything you look up at the parts counter.")
-        } else {
-            val order = SpecFields.SECTIONS.map { it.first } + SpecFields.CUSTOM_SECTION
-            specs.groupBy { it.section }
-                .toList()
-                .sortedBy { (section, _) -> order.indexOf(section).let { if (it < 0) order.size else it } }
-                .forEach { (section, list) ->
-                    Text(
-                        section,
-                        style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(top = 8.dp)
-                    )
-                    list.forEach { s ->
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .clickable { copyToClipboard(context, s.label, s.value) }
-                                .padding(vertical = 6.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(s.label, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
-                            Text(s.value, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1.2f))
+            OverviewCard(
+                "Last done",
+                action = if (lastDone.size > 5) (if (showAllLastDone) "Fewer" else "All ${lastDone.size}") else null,
+                onAction = { showAllLastDone = !showAllLastDone }
+            ) {
+                (if (showAllLastDone) lastDone else lastDone.take(5)).forEach { (type, p) ->
+                    val since = if (p.odometer >= 0 && odo != null) odo - p.odometer else null
+                    Row(Modifier.padding(vertical = 4.dp)) {
+                        Text(type.name, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                        Column(horizontalAlignment = Alignment.End) {
+                            Text(agoText(now - p.date), style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                            if (since != null && since > 0) SubText("${Fmt.miles(since)} ago")
                         }
                     }
                 }
-            SubText("Tap a value to copy it.")
+            }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            TextButton(onClick = { nav.go(Screen.EditSpecs(vid)) }) { Text(if (specs.isEmpty()) "+ Add specs" else "Edit specs") }
-            TextButton(onClick = {
-                val engine = specs.firstOrNull { it.label == "Engine" }?.value.orEmpty()
-                openWebSearch(context, listOf(vehicle.year?.toString().orEmpty(), vehicle.make, vehicle.model, engine, "oil capacity filter specs")
-                    .filter { it.isNotBlank() }.joinToString(" "))
-            }) { Text("Search the web") }
+
+        // ---- Fuel economy ----
+        if (stats.mpgPoints.size >= 2) {
+            OverviewCard("MPG per tank") { MpgChart(stats.mpgPoints) }
         }
-        Spacer(Modifier.height(48.dp))
+
+        // ---- Totals ----
+        OverviewCard("Totals") {
+            InfoRow("Fuel", Fmt.money(stats.fuelCost))
+            InfoRow("Service", Fmt.money(stats.serviceCost))
+            InfoRow("Expenses", Fmt.money(stats.expenseCost))
+            InfoRow("Miles tracked", stats.milesTracked?.let { Fmt.miles(it) } ?: "—")
+            InfoRow("Fill-ups", "${stats.fillUps} · " + String.format(Locale.US, "%,.1f gal", stats.gallons))
+        }
+        Spacer(Modifier.height(40.dp))
     }
 
     if (showOdoDialog) {
         OdometerDialog(vid, odo, onDismiss = { showOdoDialog = false })
     }
+}
 
-    confirmDone?.let { r ->
-        ConfirmDialog(
-            title = "Mark \"${r.title}\" done?",
-            text = if (r.repeats) {
-                "The next one is counted from today" + (odo?.let { " and ${Fmt.miles(it)}" } ?: "") + ". " +
-                    "Logging a service of this type does this automatically."
-            } else {
-                "This one-time reminder will be removed."
-            },
-            confirmLabel = "Done",
-            onConfirm = {
-                val next = completeReminder(r, today(), odo)
-                if (next == null) repo.deleteReminder(r.id) else repo.saveReminder(next)
-                confirmDone = null
-            },
-            onDismiss = { confirmDone = null }
+@Composable
+private fun RowScope.StatTile(label: String, value: String, sub: String, color: Color, onClick: (() -> Unit)? = null) {
+    Card(
+        modifier = Modifier
+            .weight(1f)
+            .clickable(enabled = onClick != null) { onClick?.invoke() },
+        colors = CardDefaults.cardColors(
+            containerColor = color.copy(alpha = 0.16f).compositeOver(MaterialTheme.colorScheme.surfaceContainerHigh)
         )
+    ) {
+        Column(Modifier.padding(14.dp)) {
+            Text(label, style = MaterialTheme.typography.labelMedium, color = color)
+            Text(value, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
+            SubText(sub)
+        }
     }
 }
 
-private fun agoText(days: Long): String = when {
+@Composable
+private fun OverviewCard(
+    title: String,
+    action: String? = null,
+    onAction: () -> Unit = {},
+    content: @Composable ColumnScope.() -> Unit
+) {
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                if (action != null) TextButton(onClick = onAction) { Text(action) } else Spacer(Modifier.height(40.dp))
+            }
+            content()
+        }
+    }
+}
+
+internal fun agoText(days: Long): String = when {
     days < 0 -> "in ${-days} days"
     days == 0L -> "today"
     days < 45 -> "$days days ago"
     days < 365 * 2 -> "${days / 30} months ago"
     else -> String.format(Locale.US, "%.1f years ago", days / 365.0)
-}
-
-@Composable
-private fun ReminderCard(r: Reminder, now: Long, odo: Double?, onOpen: () -> Unit, onDone: () -> Unit) {
-    val state = reminderState(r, now, odo)
-    Card(
-        Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onOpen)
-    ) {
-        Column(Modifier.padding(start = 12.dp, top = 10.dp, end = 12.dp, bottom = 2.dp)) {
-            Row(
-                Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(r.title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
-                Text(
-                    when (state) {
-                        DueState.OVERDUE -> "Overdue"
-                        DueState.SOON -> "Due soon"
-                        DueState.OK -> "OK"
-                    },
-                    style = MaterialTheme.typography.labelLarge,
-                    color = when (state) {
-                        DueState.OVERDUE -> MaterialTheme.colorScheme.error
-                        DueState.SOON -> MaterialTheme.colorScheme.tertiary
-                        DueState.OK -> MaterialTheme.colorScheme.primary
-                    }
-                )
-            }
-            Text(dueText(r, odo, now), style = MaterialTheme.typography.bodyMedium)
-            intervalText(r.intervalMiles, r.intervalAmount, r.intervalUnit)?.let { SubText("$it, whichever comes first") }
-            TextButton(onClick = onDone) { Text("Mark done") }
-        }
-    }
-}
-
-internal fun dueText(r: Reminder, odo: Double?, now: Long): String {
-    val parts = mutableListOf<String>()
-    r.dueDate?.let { d ->
-        val days = d - now
-        val rel = when {
-            days < 0L -> "${-days} days ago"
-            days == 0L -> "today"
-            days == 1L -> "tomorrow"
-            else -> "in $days days"
-        }
-        parts.add("${Fmt.date(d)} ($rel)")
-    }
-    r.dueOdometer?.let { m ->
-        val rel = when {
-            odo == null -> ""
-            m - odo < 0.0 -> " (${Fmt.miles(odo - m)} past)"
-            else -> " (${Fmt.miles(m - odo)} to go)"
-        }
-        parts.add(Fmt.miles(m) + rel)
-    }
-    return if (parts.isEmpty()) "No due date or mileage yet" else "Due " + parts.joinToString(" or ")
 }
 
 /** Log just the current mileage. */
@@ -341,11 +278,7 @@ private fun OdometerDialog(vehicleId: Long, current: Double?, onDismiss: () -> U
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                NumberField(
-                    text, { text = it }, "Odometer",
-                    suffix = "mi",
-                    supporting = current?.let { "Last: ${Fmt.miles(it)}" }
-                )
+                NumberField(text, { text = it }, "Odometer", suffix = "mi", supporting = current?.let { "Last: ${Fmt.miles(it)}" })
                 DateField("Date", date, { d -> if (d != null) date = d })
             }
         },
@@ -378,38 +311,32 @@ private fun OdometerDialog(vehicleId: Long, current: Double?, onDismiss: () -> U
 @Composable
 private fun MpgChart(points: List<MpgPoint>) {
     val values = points.sortedBy { it.odometer }.map { it.mpg }
-    val lineColor = MaterialTheme.colorScheme.primary
+    val lineColor = Accents.Fuel
     val axisColor = MaterialTheme.colorScheme.outlineVariant
     val minV = values.min()
     val maxV = values.max()
-    Column(
+    SubText("Low ${Fmt.mpg(minV)} · High ${Fmt.mpg(maxV)}")
+    Canvas(
         Modifier
             .fillMaxWidth()
-            .padding(vertical = 8.dp)
+            .height(120.dp)
+            .padding(top = 12.dp, bottom = 4.dp)
     ) {
-        SubText("MPG per tank: low ${Fmt.mpg(minV)}, high ${Fmt.mpg(maxV)}")
-        Canvas(
-            Modifier
-                .fillMaxWidth()
-                .height(120.dp)
-                .padding(top = 12.dp, bottom = 4.dp)
-        ) {
-            val range = if (maxV - minV > 0.0) maxV - minV else 1.0
-            val stepX = if (values.size > 1) size.width / (values.size - 1) else 0f
-            val pad = 8f
-            val usable = size.height - pad * 2
-            fun yOf(v: Double): Float = pad + (usable - ((v - minV) / range * usable)).toFloat()
+        val range = if (maxV - minV > 0.0) maxV - minV else 1.0
+        val stepX = if (values.size > 1) size.width / (values.size - 1) else 0f
+        val pad = 8f
+        val usable = size.height - pad * 2
+        fun yOf(v: Double): Float = pad + (usable - ((v - minV) / range * usable)).toFloat()
 
-            drawLine(axisColor, Offset(0f, size.height), Offset(size.width, size.height), strokeWidth = 2f)
-            val path = Path()
-            values.forEachIndexed { i, v ->
-                val x = i * stepX
-                if (i == 0) path.moveTo(x, yOf(v)) else path.lineTo(x, yOf(v))
-            }
-            drawPath(path, lineColor, style = Stroke(width = 4f))
-            values.forEachIndexed { i, v ->
-                drawCircle(lineColor, radius = 6f, center = Offset(i * stepX, yOf(v)))
-            }
+        drawLine(axisColor, Offset(0f, size.height), Offset(size.width, size.height), strokeWidth = 2f)
+        val path = Path()
+        values.forEachIndexed { i, v ->
+            val x = i * stepX
+            if (i == 0) path.moveTo(x, yOf(v)) else path.lineTo(x, yOf(v))
+        }
+        drawPath(path, lineColor, style = Stroke(width = 5f))
+        values.forEachIndexed { i, v ->
+            drawCircle(lineColor, radius = 6f, center = Offset(i * stepX, yOf(v)))
         }
     }
 }

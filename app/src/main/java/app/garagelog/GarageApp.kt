@@ -11,6 +11,8 @@ import androidx.core.content.pm.ShortcutManagerCompat
 import androidx.core.graphics.drawable.IconCompat
 import app.garagelog.data.Repository
 import app.garagelog.net.Http
+import app.garagelog.ui.Tabs
+import androidx.compose.runtime.mutableStateOf
 import app.garagelog.work.scheduleBackgroundWork
 import org.osmdroid.config.Configuration
 import java.io.File
@@ -111,10 +113,26 @@ class Settings(context: Context) {
         get() = prefs.getLong("default_vehicle_id", 0L)
         set(value) = prefs.edit().putLong("default_vehicle_id", value).apply()
 
-    /** -1 = vehicle list; otherwise the tab index to open the default vehicle on. */
+    /** -1 = vehicle list; otherwise the tab to open the default vehicle on (see Tabs). */
     var startTab: Int
-        get() = prefs.getInt("start_tab", -1)
-        set(value) = prefs.edit().putInt("start_tab", value).apply()
+        get() {
+            val name = prefs.getString("start_tab_name", null)
+            if (name != null) return Tabs.indexOf(name)
+            // Version 2.0 stored a position in the old tab order (Overview first).
+            val old = prefs.getInt("start_tab", -1)
+            val oldNames = listOf("overview", "fuel", "service", "expenses", "docs")
+            return if (old in oldNames.indices) Tabs.indexOf(oldNames[old]) else -1
+        }
+        set(value) = prefs.edit().putString("start_tab_name", Tabs.nameOf(value)).apply()
+
+    /** Dark theme regardless of the phone's setting (the default). */
+    val alwaysDarkState = mutableStateOf(prefs.getBoolean("always_dark", true))
+    var alwaysDark: Boolean
+        get() = alwaysDarkState.value
+        set(value) {
+            alwaysDarkState.value = value
+            prefs.edit().putBoolean("always_dark", value).apply()
+        }
 
     /** Whether new fill-ups try to recognise the station from GPS. */
     var detectStation: Boolean

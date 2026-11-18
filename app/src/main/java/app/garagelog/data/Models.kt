@@ -151,8 +151,7 @@ object DefaultTypes {
     private fun s(name: String, miles: Double? = null, amount: Int? = null, unit: IntervalUnit? = null) =
         ItemType(kind = TypeKind.SERVICE, name = name, intervalMiles = miles, intervalAmount = amount, intervalUnit = unit, sortOrder = order++)
 
-    private fun e(name: String, amount: Int? = null, unit: IntervalUnit? = null) =
-        ItemType(kind = TypeKind.EXPENSE, name = name, intervalAmount = amount, intervalUnit = unit, sortOrder = order++)
+    private fun e(name: String) = ItemType(kind = TypeKind.EXPENSE, name = name, sortOrder = order++)
 
     val ALL: List<ItemType> = listOf(
         s("Oil change", 5000.0, 6, IntervalUnit.MONTH),
@@ -174,7 +173,7 @@ object DefaultTypes {
         s("Differential fluid"),
         s("Transfer case fluid"),
         s("Power steering fluid"),
-        e("Registration", 1, IntervalUnit.YEAR),
+        e("Registration"),
         e("Insurance"),
         e("Parking"),
         e("Tolls"),
@@ -185,24 +184,48 @@ object DefaultTypes {
     )
 }
 
+/** A fluid with its type and how much it takes; labels are what's stored. */
+data class FluidField(val name: String, val typeLabel: String, val capacityLabel: String?)
+
 /** Fields offered on the specs screen. Anything else goes in as a custom field. */
 object SpecFields {
+    const val FLUIDS_SECTION = "Fluids & capacities"
+
+    val FLUIDS: List<FluidField> = listOf(
+        FluidField("Engine oil", "Oil type", "Oil capacity"),
+        FluidField("Transmission", "Transmission fluid", "Transmission fluid capacity"),
+        FluidField("Coolant", "Coolant", "Coolant capacity"),
+        FluidField("Rear differential", "Differential fluid", "Differential fluid capacity"),
+        FluidField("Front differential", "Front differential fluid", "Front differential fluid capacity"),
+        FluidField("Transfer case", "Transfer case fluid", "Transfer case fluid capacity"),
+        FluidField("PTU", "PTU fluid", "PTU fluid capacity"),
+        FluidField("Power steering", "Power steering fluid", "Power steering fluid capacity"),
+        FluidField("Brake fluid", "Brake fluid", null),
+        FluidField("Fuel", "Fuel type", "Fuel tank capacity")
+    )
+
+    /** Single-value sections (fluids are handled separately as type + capacity pairs). */
     val SECTIONS: List<Pair<String, List<String>>> = listOf(
-        "Engine" to listOf(
-            "Engine", "Oil type", "Oil capacity", "Oil filter", "Drain plug / washer",
-            "Air filter", "Cabin air filter", "Spark plugs", "Serpentine belt"
-        ),
+        "Engine" to listOf("Engine", "Oil filter", "Drain plug / washer", "Air filter", "Cabin air filter", "Spark plugs", "Serpentine belt"),
         "Tires & wheels" to listOf(
             "Tire size (front)", "Tire size (rear)", "Tire pressure (front)", "Tire pressure (rear)",
             "Lug nut torque", "Wheel size"
         ),
         "Wipers" to listOf("Driver wiper", "Passenger wiper", "Rear wiper"),
-        "Fluids" to listOf(
-            "Coolant", "Transmission fluid", "Brake fluid", "Power steering fluid",
-            "Differential fluid", "Transfer case fluid", "Fuel type"
-        ),
         "Electrical" to listOf("Battery group size", "Headlight bulb", "High beam bulb", "Fog light bulb"),
         "Vehicle" to listOf("Trim", "Drivetrain", "Transmission", "Body style", "Paint code")
     )
     const val CUSTOM_SECTION = "Other"
+
+    /** Section order for display. */
+    val ORDER: List<String> = listOf("Engine", FLUIDS_SECTION) + SECTIONS.map { it.first }.filter { it != "Engine" } + CUSTOM_SECTION
+
+    /** Every preset label, with the section it's stored under. */
+    val ALL_LABELS: Map<String, String> = buildMap {
+        SECTIONS.forEach { (section, labels) -> labels.forEach { put(it, section) } }
+        FLUIDS.forEach { f ->
+            put(f.typeLabel, FLUIDS_SECTION)
+            f.capacityLabel?.let { put(it, FLUIDS_SECTION) }
+        }
+    }
 }

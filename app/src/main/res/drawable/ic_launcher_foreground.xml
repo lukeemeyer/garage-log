@@ -1,19 +1,37 @@
 <?xml version="1.0" encoding="utf-8"?>
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
     <!-- Dashboard edge -->
     <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M26,33 L82,33 Q84,33 84,35 L84,36 Q84,38 82,38 L26,38 Q24,38 24,36 L24,35 Q24,33 26,33 Z" />
-    <!-- Glovebox door -->
-    <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M32,42 L76,42 Q80,42 79,46 L76,70 Q75.5,74 71.5,74 L36.5,74 Q32.5,74 32,70 L29,46 Q28,42 32,42 Z" />
+        android:fillColor="#FFDCE6F2"
+        android:pathData="M26,32 L82,32 Q84.5,32 84.5,34.5 L84.5,35.5 Q84.5,38 82,38 L26,38 Q23.5,38 23.5,35.5 L23.5,34.5 Q23.5,32 26,32 Z" />
+    <!-- Glovebox door, warm amber -->
+    <path android:pathData="M32,42 L76,42 Q80,42 79,46 L76,70 Q75.5,74 71.5,74 L36.5,74 Q32.5,74 32,70 L29,46 Q28,42 32,42 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="54"
+                android:startY="42"
+                android:endX="54"
+                android:endY="74">
+                <item android:offset="0" android:color="#FFFFC56B" />
+                <item android:offset="1" android:color="#FFFF9A3C" />
+            </gradient>
+        </aapt:attr>
+    </path>
     <!-- Latch -->
     <path
-        android:fillColor="#1F5F5B"
+        android:fillColor="#FF1B2840"
         android:pathData="M47,47 L61,47 Q63,47 63,49 L63,50 Q63,52 61,52 L47,52 Q45,52 45,50 L45,49 Q45,47 47,47 Z" />
+    <!-- A little color at the bottom edge of the door -->
+    <path
+        android:fillColor="#FF5AA9FF"
+        android:pathData="M40,66 L48,66 Q49.5,66 49.5,67.5 Q49.5,69 48,69 L40,69 Q38.5,69 38.5,67.5 Q38.5,66 40,66 Z" />
+    <path
+        android:fillColor="#FF4CD3A5"
+        android:pathData="M52,66 L56,66 Q57.5,66 57.5,67.5 Q57.5,69 56,69 L52,69 Q50.5,69 50.5,67.5 Q50.5,66 52,66 Z" />
 </vector>

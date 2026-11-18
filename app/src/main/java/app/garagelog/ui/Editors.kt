@@ -75,8 +75,10 @@ internal fun EditorScaffold(
     onClose: () -> Unit,
     onSave: () -> Unit,
     onDelete: (() -> Unit)?,
+    accent: androidx.compose.ui.graphics.Color = Accents.Fuel,
     content: @Composable ColumnScope.() -> Unit
 ) {
+    AccentTheme(accent) {
     Scaffold(
         topBar = {
             TopAppBar(
@@ -109,6 +111,7 @@ internal fun EditorScaffold(
             content()
             Spacer(Modifier.height(48.dp))
         }
+    }
     }
 }
 
@@ -465,6 +468,7 @@ fun FuelEditor(nav: Navigator, vehicleId: Long, fuelId: Long?) {
 
     EditorScaffold(
         title = if (existing == null) "Add fill-up" else "Edit fill-up",
+        accent = Accents.Fuel,
         onClose = { nav.back() },
         onSave = {
             val entry = buildEntry()

@@ -9,7 +9,8 @@ import android.database.sqlite.SQLiteOpenHelper
  * Schema history:
  *  v1 — vehicles, fuel, services, service_items, reminders, documents
  *  v2 — item types (service + expense), expenses, specs, stations, odometer readings,
- *       interval-based reminders. A fresh install runs v1 then every upgrade step, so a
+ *       interval-based reminders.
+ *  v3 — reminders are for services only (expense categories lose their intervals). A fresh install runs v1 then every upgrade step, so a
  *       new database and an upgraded one always end up identical.
  */
 class GarageDb(context: Context) : SQLiteOpenHelper(context, NAME, null, VERSION) {
@@ -36,11 +37,14 @@ class GarageDb(context: Context) : SQLiteOpenHelper(context, NAME, null, VERSION
             }
             Schema.V2_LINK.forEach { db.execSQL(it) }
         }
+        if (oldVersion < 3) {
+            Schema.V3.forEach { db.execSQL(it) }
+        }
     }
 
     companion object {
         const val NAME = "garage.db"
-        const val VERSION = 2
+        const val VERSION = 3
 
         /** Child tables first, so deletes never trip a foreign key. */
         val TABLES_CHILD_FIRST = listOf(
@@ -172,6 +176,11 @@ object Schema {
         "CREATE INDEX idx_readings_vehicle ON odometer_readings(vehicle_id)",
         // v1 repeat-by-months becomes a month interval.
         "UPDATE reminders SET interval_amount = repeat_months, interval_unit = 'MONTH' WHERE repeat_months IS NOT NULL"
+    )
+
+    val V3 = listOf(
+        "DELETE FROM reminders WHERE type_id IN (SELECT id FROM item_types WHERE kind = 'EXPENSE')",
+        "UPDATE item_types SET interval_miles = NULL, interval_amount = NULL, interval_unit = NULL WHERE kind = 'EXPENSE'"
     )
 
     /** Runs after the default types are seeded: links existing records to types by name. */

@@ -12,7 +12,15 @@ import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.annotation.DrawableRes
+import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Icon
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.res.painterResource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -307,16 +315,6 @@ fun copyToClipboard(context: Context, label: String, text: String) {
     Toast.makeText(context, "Copied $label", Toast.LENGTH_SHORT).show()
 }
 
-/** Opens the phone's browser with a search (DuckDuckGo, so it isn't tied to Google). */
-fun openWebSearch(context: Context, query: String) {
-    val url = "https://duckduckgo.com/?q=" + Uri.encode(query)
-    try {
-        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-    } catch (e: ActivityNotFoundException) {
-        Toast.makeText(context, "No browser found", Toast.LENGTH_SHORT).show()
-    }
-}
-
 val LOCATION_PERMISSIONS = arrayOf(
     Manifest.permission.ACCESS_FINE_LOCATION,
     Manifest.permission.ACCESS_COARSE_LOCATION
@@ -342,4 +340,18 @@ fun OdometerWarningDialog(message: String, onSaveAnyway: () -> Unit, onFix: () -
         confirmButton = { TextButton(onClick = onSaveAnyway) { Text("Save anyway") } },
         dismissButton = { TextButton(onClick = onFix) { Text("Fix it") } }
     )
+}
+
+/** A tinted circle with an icon, used to color-code list items. */
+@Composable
+fun IconBadge(@DrawableRes icon: Int, color: Color, size: Int = 40) {
+    Box(
+        modifier = Modifier
+            .size(size.dp)
+            .clip(CircleShape)
+            .background(color.copy(alpha = 0.18f)),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(painterResource(icon), contentDescription = null, tint = color, modifier = Modifier.size((size * 0.55f).dp))
+    }
 }

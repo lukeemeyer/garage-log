@@ -90,6 +90,7 @@ fun SettingsScreen(nav: Navigator) {
     var defaultVehicle by remember { mutableLongStateOf(settings.defaultVehicleId) }
     var startTab by remember { mutableIntStateOf(settings.startTab) }
     var detectStation by remember { mutableStateOf(settings.detectStation) }
+    var alwaysDark by remember { mutableStateOf(settings.alwaysDark) }
     var drivvo by remember { mutableStateOf<DrivvoImport.Parsed?>(null) }
     val folderName = remember(folderUri) { folderUri?.let { folderDisplayName(context, Uri.parse(it)) } }
 
@@ -253,10 +254,23 @@ fun SettingsScreen(nav: Navigator) {
                 })
             }
 
-            // ---- Types ----
-            SectionTitle("Service & expense types")
-            SubText("Add things like \"PTU fluid\", remove ones you don't use, and set default intervals.")
-            OutlinedButton(onClick = { nav.go(Screen.Types) }, modifier = Modifier.fillMaxWidth()) { Text("Manage types") }
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Always use dark theme", style = MaterialTheme.typography.bodyLarge)
+                    SubText("Off: follow the phone's light/dark setting.")
+                }
+                Switch(checked = alwaysDark, onCheckedChange = {
+                    alwaysDark = it
+                    settings.alwaysDark = it
+                })
+            }
+
+            // ---- Services ----
+            SectionTitle("Services")
+            SubText("Service reminders repeat by miles and/or time and reset when you log the service.")
+            Button(onClick = { nav.go(Screen.Reminders(null)) }, modifier = Modifier.fillMaxWidth()) { Text("Service reminders") }
+            OutlinedButton(onClick = { nav.go(Screen.Types) }, modifier = Modifier.fillMaxWidth()) { Text("Service types & expense categories") }
+            SubText("Add things like \"PTU fluid\", remove ones you don't use, and set each service's usual interval.")
 
             // ---- Backups ----
             SectionTitle("Back up now")

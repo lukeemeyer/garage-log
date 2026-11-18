@@ -33,6 +33,17 @@ import androidx.compose.material3.ScrollableTabRow
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.AssistChipDefaults
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.res.painterResource
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.size
+import app.garagelog.R
+import app.garagelog.data.DueState
+import app.garagelog.data.reminderState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -68,14 +79,19 @@ fun VehicleScreen(nav: Navigator, screen: Screen.VehicleDetail) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val tab = screen.tab
+    val accent = Accents.forTab(tab)
 
     var pendingDoc by remember { mutableStateOf<Pair<Uri, String>?>(null) }
     var showAddMenu by remember { mutableStateOf(false) }
     val picker = rememberDocumentPicker { uri, name -> pendingDoc = uri to name }
 
+    AccentTheme(accent) {
     Scaffold(
         topBar = {
             TopAppBar(
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = accent.copy(alpha = 0.14f).compositeOver(MaterialTheme.colorScheme.surface)
+                ),
                 title = {
                     Column {
                         Text(vehicle.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -133,12 +149,19 @@ fun VehicleScreen(nav: Navigator, screen: Screen.VehicleDetail) {
                 .fillMaxSize()
                 .padding(padding)
         ) {
-            ScrollableTabRow(selectedTabIndex = tab, edgePadding = 0.dp) {
+            ScrollableTabRow(
+                selectedTabIndex = tab,
+                edgePadding = 0.dp,
+                containerColor = accent.copy(alpha = 0.14f).compositeOver(MaterialTheme.colorScheme.surface)
+            ) {
                 Tabs.TITLES.forEachIndexed { i, title ->
                     Tab(
                         selected = i == tab,
                         onClick = { nav.replaceTop(screen.copy(tab = i)) },
-                        text = { Text(title) }
+                        text = { Text(title) },
+                        icon = { Icon(painterResource(tabIcon(i)), contentDescription = null, modifier = Modifier.size(20.dp)) },
+                        selectedContentColor = Accents.forTab(i),
+                        unselectedContentColor = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
             }
@@ -150,6 +173,7 @@ fun VehicleScreen(nav: Navigator, screen: Screen.VehicleDetail) {
                 else -> OverviewTab(nav, vehicle, rev)
             }
         }
+    }
     }
 
     pendingDoc?.let { (uri, suggested) ->
@@ -185,6 +209,38 @@ fun VehicleScreen(nav: Navigator, screen: Screen.VehicleDetail) {
     }
 }
 
+internal fun tabIcon(tab: Int): Int = when (tab) {
+    Tabs.FUEL -> R.drawable.ic_fuel
+    Tabs.SERVICE -> R.drawable.ic_wrench
+    Tabs.EXPENSES -> R.drawable.ic_receipt
+    Tabs.DOCS -> R.drawable.ic_doc
+    else -> R.drawable.ic_overview
+}
+
+/** A list row: colored icon on the left, title and amount, then details. */
+@Composable
+internal fun RecordCard(icon: Int, accent: androidx.compose.ui.graphics.Color, title: String, trailing: String, lines: List<String>, onClick: () -> Unit) {
+    Card(
+        Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+    ) {
+        Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            IconBadge(icon, accent)
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text(title, style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(trailing, style = MaterialTheme.typography.titleMedium, color = accent)
+                }
+                lines.filter { it.isNotBlank() }.forEachIndexed { i, line ->
+                    if (i == 0) Text(line, style = MaterialTheme.typography.bodyMedium) else SubText(line)
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun AddButton(label: String, onClick: () -> Unit) {
     ExtendedFloatingActionButton(
@@ -216,30 +272,24 @@ private fun FuelTab(nav: Navigator, vehicleId: Long, rev: Int) {
     }
     LazyColumn(contentPadding = listPadding, verticalArrangement = Arrangement.spacedBy(8.dp)) {
         items(fills, key = { it.id }) { f ->
-            Card(
-                Modifier
-                    .fillMaxWidth()
-                    .clickable { nav.go(Screen.EditFuel(vehicleId, f.id)) }
-            ) {
-                Column(Modifier.padding(12.dp)) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text(Fmt.date(f.date), style = MaterialTheme.typography.titleMedium)
-                        Text(Fmt.money(f.total), style = MaterialTheme.typography.titleMedium)
-                    }
-                    Text(
-                        "${Fmt.miles(f.odometer)} · ${Fmt.gallons(f.gallons)} at ${Fmt.pricePerGallon(f.pricePerGallon)}",
-                        style = MaterialTheme.typography.bodyMedium
-                    )
-                    val mpg = mpgById[f.id]
-                    val extras = buildList {
-                        if (mpg != null) add(Fmt.mpg(mpg))
-                        if (!f.fullTank) add("Partial fill")
-                        if (f.missedPrevious) add("Missed previous fill-up")
-                        if (f.station.isNotBlank()) add(f.station)
-                    }
-                    if (extras.isNotEmpty()) SubText(extras.joinToString(" · "))
-                }
+            val mpg = mpgById[f.id]
+            val extras = buildList {
+                if (mpg != null) add(Fmt.mpg(mpg))
+                if (!f.fullTank) add("Partial fill")
+                if (f.missedPrevious) add("Missed previous fill-up")
             }
+            RecordCard(
+                icon = R.drawable.ic_fuel,
+                accent = Accents.Fuel,
+                title = f.station.ifBlank { Fmt.date(f.date) },
+                trailing = Fmt.money(f.total),
+                lines = listOf(
+                    "${Fmt.gallons(f.gallons)} at ${Fmt.pricePerGallon(f.pricePerGallon)}",
+                    listOfNotNull(if (f.station.isNotBlank()) Fmt.date(f.date) else null, Fmt.miles(f.odometer)).joinToString(" · ") +
+                        (if (extras.isNotEmpty()) " · " + extras.joinToString(" · ") else "")
+                ),
+                onClick = { nav.go(Screen.EditFuel(vehicleId, f.id)) }
+            )
         }
     }
 }
@@ -254,33 +304,56 @@ private fun ServiceTab(nav: Navigator, vehicleId: Long, rev: Int) {
         repo.documentsForVehicle(vehicleId).mapNotNull { it.serviceId }.groupingBy { it }.eachCount()
     }
     if (services.isEmpty()) {
-        EmptyState("No service records yet.\nLog oil changes, tires, repairs and anything else done to the vehicle.")
+        Column(Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp)) {
+            RemindersChip(nav, vehicleId, rev)
+            EmptyState("No service records yet.\nLog oil changes, tires, repairs and anything else done to the vehicle.")
+        }
         return
     }
     LazyColumn(contentPadding = listPadding, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        item { RemindersChip(nav, vehicleId, rev) }
         items(services, key = { it.id }) { s ->
-            Card(
-                Modifier
-                    .fillMaxWidth()
-                    .clickable { nav.go(Screen.EditService(vehicleId, s.id)) }
-            ) {
-                Column(Modifier.padding(12.dp)) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text(Fmt.date(s.date), style = MaterialTheme.typography.titleMedium)
-                        Text(Fmt.money(s.total), style = MaterialTheme.typography.titleMedium)
-                    }
-                    Text(s.items.joinToString(", ") { it.name }.ifBlank { "Service" }, style = MaterialTheme.typography.bodyMedium)
-                    val extras = buildList {
-                        add(Fmt.miles(s.odometer))
-                        if (s.shop.isNotBlank()) add(s.shop)
-                        val n = docCounts[s.id] ?: 0
-                        if (n > 0) add("$n attachment${if (n == 1) "" else "s"}")
-                    }
-                    SubText(extras.joinToString(" · "))
-                }
-            }
+            val n = docCounts[s.id] ?: 0
+            RecordCard(
+                icon = R.drawable.ic_wrench,
+                accent = Accents.Service,
+                title = s.items.joinToString(", ") { it.name }.ifBlank { "Service" },
+                trailing = Fmt.money(s.total),
+                lines = listOf(
+                    listOfNotNull(Fmt.date(s.date), Fmt.miles(s.odometer)).joinToString(" · "),
+                    listOfNotNull(s.shop.ifBlank { null }, if (n > 0) "$n attachment${if (n == 1) "" else "s"}" else null).joinToString(" · ")
+                ),
+                onClick = { nav.go(Screen.EditService(vehicleId, s.id)) }
+            )
         }
     }
+}
+
+/** Service reminders live behind this chip instead of filling the screen. */
+@Composable
+private fun RemindersChip(nav: Navigator, vehicleId: Long, rev: Int) {
+    val repo = Graph.repo
+    val summary = remember(rev, vehicleId) {
+        val odo = repo.currentOdometer(vehicleId)
+        val states = repo.reminders(vehicleId).map { reminderState(it, today(), odo) }
+        Triple(states.size, states.count { it == DueState.OVERDUE }, states.count { it == DueState.SOON })
+    }
+    val (total, overdue, soon) = summary
+    val label = when {
+        total == 0 -> "Set up service reminders"
+        overdue > 0 -> "Reminders · $overdue overdue"
+        soon > 0 -> "Reminders · $soon due soon"
+        else -> "Reminders · all good"
+    }
+    AssistChip(
+        onClick = { nav.go(Screen.Reminders(vehicleId)) },
+        label = { Text(label) },
+        leadingIcon = { Icon(painterResource(R.drawable.ic_bell), contentDescription = null, modifier = Modifier.size(18.dp)) },
+        colors = AssistChipDefaults.assistChipColors(
+            labelColor = if (overdue > 0) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+            leadingIconContentColor = if (overdue > 0) MaterialTheme.colorScheme.error else Accents.Service
+        )
+    )
 }
 
 // ---------------- Expenses ----------------
@@ -303,26 +376,18 @@ private fun ExpensesTab(nav: Navigator, vehicleId: Long, rev: Int) {
             SubText("This year: ${Fmt.money(yearTotal)} · All time: ${Fmt.money(expenses.sumOf { it.amount })}")
         }
         items(expenses, key = { it.id }) { e ->
-            Card(
-                Modifier
-                    .fillMaxWidth()
-                    .clickable { nav.go(Screen.EditExpense(vehicleId, e.id)) }
-            ) {
-                Column(Modifier.padding(12.dp)) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text(e.category, style = MaterialTheme.typography.titleMedium)
-                        Text(Fmt.money(e.amount), style = MaterialTheme.typography.titleMedium)
-                    }
-                    val extras = buildList {
-                        add(Fmt.date(e.date))
-                        e.odometer?.let { add(Fmt.miles(it)) }
-                        if (e.notes.isNotBlank()) add(e.notes)
-                        val n = docCounts[e.id] ?: 0
-                        if (n > 0) add("$n attachment${if (n == 1) "" else "s"}")
-                    }
-                    SubText(extras.joinToString(" · "))
-                }
-            }
+            val n = docCounts[e.id] ?: 0
+            RecordCard(
+                icon = R.drawable.ic_receipt,
+                accent = Accents.Expenses,
+                title = e.category,
+                trailing = Fmt.money(e.amount),
+                lines = listOf(
+                    listOfNotNull(Fmt.date(e.date), e.odometer?.let { Fmt.miles(it) }).joinToString(" · "),
+                    listOfNotNull(e.notes.ifBlank { null }, if (n > 0) "$n attachment${if (n == 1) "" else "s"}" else null).joinToString(" · ")
+                ),
+                onClick = { nav.go(Screen.EditExpense(vehicleId, e.id)) }
+            )
         }
     }
 }
@@ -359,6 +424,8 @@ private fun DocsTab(vehicleId: Long, rev: Int) {
                     Modifier.padding(start = 12.dp, top = 8.dp, bottom = 8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    IconBadge(R.drawable.ic_doc, Accents.Docs)
+                    Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
                         Text(d.displayName, style = MaterialTheme.typography.titleMedium)
                         val attachedTo = d.serviceId?.let { serviceLabels[it] }

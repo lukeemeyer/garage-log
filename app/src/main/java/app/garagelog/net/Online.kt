@@ -13,6 +13,7 @@ import android.os.Looper
 import androidx.core.content.ContextCompat
 import app.garagelog.BuildConfig
 import app.garagelog.data.Spec
+import app.garagelog.data.SpecFields
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
@@ -91,7 +92,7 @@ object VinDecoder {
 
         val specs = listOf(
             "Engine" to "Engine" to listOf(engine, hp).filter { it.isNotBlank() }.joinToString(", "),
-            "Fluids" to "Fuel type" to v("FuelTypePrimary"),
+            SpecFields.FLUIDS_SECTION to "Fuel type" to v("FuelTypePrimary"),
             "Vehicle" to "Trim" to listOf(v("Trim"), v("Series")).filter { it.isNotBlank() }.distinct().joinToString(" "),
             "Vehicle" to "Drivetrain" to v("DriveType"),
             "Vehicle" to "Transmission" to listOf(v("TransmissionSpeeds").let { if (it.isNotBlank()) "$it-speed" else "" }, v("TransmissionStyle"))
@@ -113,7 +114,7 @@ object VinDecoder {
     }
 }
 
-/** Gas stations near a point, from OpenStreetMap (Overpass API). */
+/** Gas stations from OpenStreetMap (Overpass API). */
 object StationSearch {
     data class Found(
         val osmId: String,
@@ -124,14 +125,40 @@ object StationSearch {
         val lon: Double
     )
 
-    /** Blocking: call off the main thread. */
-    fun near(lat: Double, lon: Double, radiusMeters: Int = 3000): List<Found> {
-        val query = String.format(
-            Locale.US,
-            "[out:json][timeout:20];nwr[\"amenity\"=\"fuel\"](around:%d,%.6f,%.6f);out center tags 80;",
-            radiusMeters, lat, lon
-        )
-        val json = JSONObject(Http.postForm("https://overpass-api.de/api/interpreter", mapOf("data" to query)))
+    // The main Overpass service is busy at times; its sister servers take the same queries.
+    private val SERVERS = listOf(
+        "https://overpass-api.de/api/interpreter",
+        "https://lz4.overpass-api.de/api/interpreter",
+        "https://z.overpass-api.de/api/interpreter"
+    )
+
+    /** Blocking: stations within [radiusMeters] of a point. */
+    fun near(lat: Double, lon: Double, radiusMeters: Int = 3000): List<Found> =
+        run(String.format(Locale.US, "(around:%d,%.6f,%.6f)", radiusMeters, lat, lon))
+
+    /** Blocking: stations inside the box that's visible on the map. */
+    fun inBox(south: Double, west: Double, north: Double, east: Double): List<Found> =
+        run(String.format(Locale.US, "(%.6f,%.6f,%.6f,%.6f)", south, west, north, east))
+
+    private fun run(area: String): List<Found> {
+        val query = "[out:json][timeout:25];nwr[\"amenity\"=\"fuel\"]$area;out center tags 150;"
+        var lastError: Exception? = null
+        for (server in SERVERS) {
+            try {
+                val json = JSONObject(Http.postForm(server, mapOf("data" to query)))
+                val remark = json.optString("remark", "")
+                if (remark.contains("error", ignoreCase = true) && !json.has("elements")) {
+                    throw IllegalStateException(remark)
+                }
+                return parse(json)
+            } catch (e: Exception) {
+                lastError = e
+            }
+        }
+        throw lastError ?: IllegalStateException("No station service answered.")
+    }
+
+    private fun parse(json: JSONObject): List<Found> {
         val elements = json.optJSONArray("elements") ?: return emptyList()
         val out = mutableListOf<Found>()
         for (i in 0 until elements.length()) {

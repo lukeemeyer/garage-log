@@ -179,7 +179,6 @@ class Repository(private val context: Context) {
         val typeId = e.typeId ?: types(TypeKind.EXPENSE).firstOrNull { it.name.equals(e.category.trim(), ignoreCase = true) }?.id
         val fixed = e.copy(typeId = typeId)
         val id = upsert("expenses", e.id, fixed.toValues())
-        if (typeId != null) completeRemindersFor(e.vehicleId, typeId, e.date, e.odometer)
         fillMissingReminderOdometers(e.vehicleId)
         bump()
         return id
@@ -273,7 +272,7 @@ class Repository(private val context: Context) {
         val odo = currentOdometer(vehicleId)
         var added = 0
         tx {
-            for (t in allTypes().filter { it.hasInterval && it.id !in existing }) {
+            for (t in types(TypeKind.SERVICE).filter { it.hasInterval && it.id !in existing }) {
                 val base = Reminder(
                     vehicleId = vehicleId,
                     title = t.name,

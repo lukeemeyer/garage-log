@@ -10,23 +10,29 @@ import app.garagelog.Graph
 
 /** Tabs on a vehicle, in order. */
 object Tabs {
-    const val OVERVIEW = 0
-    const val FUEL = 1
-    const val SERVICE = 2
-    const val EXPENSES = 3
-    const val DOCS = 4
-    val TITLES = listOf("Overview", "Fuel", "Service", "Expenses", "Docs")
+    const val FUEL = 0
+    const val SERVICE = 1
+    const val EXPENSES = 2
+    const val DOCS = 3
+    const val OVERVIEW = 4
+    val TITLES = listOf("Fuel", "Service", "Expenses", "Docs", "Overview")
+    private val NAMES = listOf("fuel", "service", "expenses", "docs", "overview")
+
+    /** -1 (vehicle list) for unknown names. */
+    fun indexOf(name: String): Int = NAMES.indexOf(name)
+    fun nameOf(index: Int): String = NAMES.getOrNull(index) ?: "list"
 }
 
 sealed interface Screen {
     data object Home : Screen
-    data class VehicleDetail(val vehicleId: Long, val tab: Int = Tabs.OVERVIEW) : Screen
+    data class VehicleDetail(val vehicleId: Long, val tab: Int = Tabs.FUEL) : Screen
     data class EditVehicle(val vehicleId: Long?) : Screen
     data class EditFuel(val vehicleId: Long, val fuelId: Long?) : Screen
     data class EditService(val vehicleId: Long, val serviceId: Long?) : Screen
     data class EditExpense(val vehicleId: Long, val expenseId: Long?) : Screen
     data class EditReminder(val vehicleId: Long, val reminderId: Long?) : Screen
     data class EditSpecs(val vehicleId: Long) : Screen
+    data class Reminders(val vehicleId: Long?) : Screen
     data object Types : Screen
     data object Settings : Screen
 }
@@ -111,6 +117,7 @@ fun GarageLogApp(action: String?, actionKey: Int) {
         is Screen.EditExpense -> ExpenseEditor(nav, screen.vehicleId, screen.expenseId)
         is Screen.EditReminder -> ReminderEditor(nav, screen.vehicleId, screen.reminderId)
         is Screen.EditSpecs -> SpecsEditor(nav, screen.vehicleId)
+        is Screen.Reminders -> RemindersScreen(nav, screen.vehicleId)
         Screen.Types -> TypesScreen(nav)
         Screen.Settings -> SettingsScreen(nav)
     }

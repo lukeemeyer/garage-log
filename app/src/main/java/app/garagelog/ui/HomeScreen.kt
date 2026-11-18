@@ -10,11 +10,24 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
@@ -84,8 +97,10 @@ fun HomeScreen(nav: Navigator) {
                 contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                items(rows, key = { it.vehicle.id }) { row ->
-                    VehicleCard(row) { nav.go(Screen.VehicleDetail(row.vehicle.id)) }
+                itemsIndexed(rows, key = { _, r -> r.vehicle.id }) { i, row ->
+                    VehicleCard(row, Accents.Badges[i % Accents.Badges.size]) {
+                        nav.go(Screen.VehicleDetail(row.vehicle.id, Graph.settings.startTab.takeIf { it >= 0 } ?: Tabs.FUEL))
+                    }
                 }
             }
         }
@@ -93,34 +108,51 @@ fun HomeScreen(nav: Navigator) {
 }
 
 @Composable
-private fun VehicleCard(row: VehicleRow, onClick: () -> Unit) {
+private fun VehicleCard(row: VehicleRow, color: Color, onClick: () -> Unit) {
     Card(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
+            .clickable(onClick = onClick),
+        colors = CardDefaults.cardColors(
+            containerColor = color.copy(alpha = 0.10f).compositeOver(MaterialTheme.colorScheme.surfaceContainerHigh)
+        )
     ) {
-        Column(Modifier.padding(16.dp)) {
-            Text(row.vehicle.name, style = MaterialTheme.typography.titleLarge)
-            val sub = row.vehicle.subtitle
-            if (sub.isNotBlank()) {
-                Text(sub, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            row.odometer?.let {
-                Text(Fmt.miles(it), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 4.dp))
-            }
-            when {
-                row.overdue > 0 -> Text(
-                    "${row.overdue} reminder${if (row.overdue == 1) "" else "s"} overdue",
-                    color = MaterialTheme.colorScheme.error,
-                    style = MaterialTheme.typography.labelLarge,
-                    modifier = Modifier.padding(top = 4.dp)
+        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                Modifier
+                    .size(48.dp)
+                    .clip(CircleShape)
+                    .background(color),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    row.vehicle.name.trim().take(1).uppercase(),
+                    style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = Color(0xFF14171C)
                 )
-                row.soon > 0 -> Text(
-                    "${row.soon} reminder${if (row.soon == 1) "" else "s"} due soon",
-                    color = MaterialTheme.colorScheme.tertiary,
-                    style = MaterialTheme.typography.labelLarge,
-                    modifier = Modifier.padding(top = 4.dp)
-                )
+            }
+            Spacer(Modifier.width(16.dp))
+            Column(Modifier.weight(1f)) {
+                Text(row.vehicle.name, style = MaterialTheme.typography.titleLarge)
+                val sub = listOfNotNull(row.vehicle.subtitle.ifBlank { null }, row.odometer?.let { Fmt.miles(it) }).joinToString(" · ")
+                if (sub.isNotBlank()) {
+                    Text(sub, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                when {
+                    row.overdue > 0 -> Text(
+                        "${row.overdue} reminder${if (row.overdue == 1) "" else "s"} overdue",
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.labelLarge,
+                        modifier = Modifier.padding(top = 4.dp)
+                    )
+                    row.soon > 0 -> Text(
+                        "${row.soon} reminder${if (row.soon == 1) "" else "s"} due soon",
+                        color = Accents.Fuel,
+                        style = MaterialTheme.typography.labelLarge,
+                        modifier = Modifier.padding(top = 4.dp)
+                    )
+                }
             }
         }
     }

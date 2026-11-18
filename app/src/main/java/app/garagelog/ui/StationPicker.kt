@@ -224,23 +224,31 @@ private fun MapPicker(
         }
     }
 
-    fun search() {
-        val center = mapView.mapCenter
-        if (mapView.zoomLevelDouble < 11.0) {
-            status = "Zoom in closer to your area, then tap Search this area."
-            return
-        }
+    fun runSearch(label: String, block: () -> List<StationSearch.Found>) {
         searching = true
-        status = "Looking for gas stations…"
+        selected = null
+        status = label
         scope.launch {
-            val r = withContext(Dispatchers.IO) { runCatching { StationSearch.near(center.latitude, center.longitude) } }
+            val r = withContext(Dispatchers.IO) { runCatching(block) }
             searching = false
             r.onSuccess { found ->
                 results = found
-                status = if (found.isEmpty()) "No stations found here. Move the map and tap Search this area." else "Tap your station."
+                status = if (found.isEmpty()) "No stations in view. Move or zoom out a little and tap Search this area." else "Tap your station."
             }.onFailure {
-                status = "Couldn't load stations (${it.message ?: "no connection"}). Check your connection and try again."
+                status = "Couldn't load stations (${it.message ?: "no connection"}). Try again in a moment."
             }
+        }
+    }
+
+    /** Searches exactly what's on screen. */
+    fun searchVisible() {
+        if (mapView.zoomLevelDouble < 12.0) {
+            status = "Zoom in closer, then tap Search this area."
+            return
+        }
+        val box = mapView.boundingBox
+        runSearch("Looking for gas stations on screen…") {
+            StationSearch.inBox(box.latSouth, box.lonWest, box.latNorth, box.lonEast)
         }
     }
 
@@ -259,9 +267,14 @@ private fun MapPicker(
         mapView.invalidate()
     }
 
-    // First search once the map is in place.
-    LaunchedEffect(Unit) {
-        if (location != null) search() else status = "Move the map to your area and tap Search this area."
+    // First search: around where you are (the map may not be laid out yet, so use the GPS point).
+    LaunchedEffect(location) {
+        val loc = location
+        if (loc != null && results.isEmpty() && !searching) {
+            runSearch("Looking for gas stations near you…") { StationSearch.near(loc.latitude, loc.longitude, 2500) }
+        } else if (loc == null) {
+            status = "Move the map to your area and tap Search this area."
+        }
     }
 
     // Station markers.
@@ -311,7 +324,7 @@ private fun MapPicker(
                     .padding(8.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                FilledTonalButton(onClick = { search() }, enabled = !searching) {
+                FilledTonalButton(onClick = { searchVisible() }, enabled = !searching) {
                     Text(if (searching) "Searching…" else "Search this area")
                 }
                 if (!hasPermission) {

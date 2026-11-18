@@ -19,6 +19,7 @@ import androidx.compose.ui.unit.dp
 import app.garagelog.Graph
 import app.garagelog.data.IntervalUnit
 import app.garagelog.data.Reminder
+import app.garagelog.data.TypeKind
 import app.garagelog.data.today
 import app.garagelog.data.withLastDone
 
@@ -27,7 +28,7 @@ fun ReminderEditor(nav: Navigator, vehicleId: Long, reminderId: Long?) {
     val repo = Graph.repo
     val existing = remember(reminderId) { reminderId?.let { repo.reminder(it) } }
     val currentOdo = remember(vehicleId) { repo.currentOdometer(vehicleId) }
-    val types = remember { repo.allTypes().sortedWith(compareBy({ !it.hasInterval }, { it.sortOrder })) }
+    val types = remember { repo.types(TypeKind.SERVICE).sortedWith(compareBy({ !it.hasInterval }, { it.sortOrder })) }
     val history = remember(vehicleId) { repo.lastDoneByType(vehicleId) }
 
     var title by remember { mutableStateOf(existing?.title ?: "") }
@@ -102,8 +103,10 @@ fun ReminderEditor(nav: Navigator, vehicleId: Long, reminderId: Long?) {
         }
     }
 
+    AccentTheme(Accents.Service) {
     EditorScaffold(
         title = if (existing == null) "Add reminder" else "Edit reminder",
+        accent = Accents.Service,
         onClose = { nav.back() },
         onSave = {
             val r = build()
@@ -122,7 +125,7 @@ fun ReminderEditor(nav: Navigator, vehicleId: Long, reminderId: Long?) {
             typeId = null
         }, "What's due")
         SuggestionRow(types.map { it.name }) { pickType(it) }
-        if (typeId != null) SubText("Linked to \"$title\": logging it as a service or expense resets this reminder.")
+        if (typeId != null) SubText("Linked to \"$title\": logging this service resets the reminder.")
 
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FilterChip(selected = repeats, onClick = { repeats = true }, label = { Text("Repeats") })
@@ -174,6 +177,7 @@ fun ReminderEditor(nav: Navigator, vehicleId: Long, reminderId: Long?) {
             )
         }
         PlainField(notes, { notes = it }, "Notes", singleLine = false)
+    }
     }
 
     if (confirmDelete && existing != null) {
