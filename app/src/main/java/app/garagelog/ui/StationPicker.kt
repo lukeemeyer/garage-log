@@ -2,6 +2,7 @@
 
 package app.garagelog.ui
 
+import androidx.activity.compose.BackHandler
 import android.location.Location
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -42,8 +43,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import app.garagelog.Graph
 import app.garagelog.R
@@ -67,7 +66,8 @@ private fun distanceText(meters: Double): String =
 
 /**
  * Choose a station: one you've saved before (works offline), or pick one on the map
- * (needs internet for the map and the station list).
+ * (needs internet for the map and the station list). Fills the screen; show it in place
+ * of the editor, not on top of it.
  */
 @Composable
 fun StationPickerDialog(
@@ -103,11 +103,10 @@ fun StationPickerDialog(
         }
     }
 
-    // Edge to edge, so the screens inside can keep clear of the status and navigation bars.
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
-    ) {
+    // Drawn in the app's own window rather than a pop-up one, so it fits between the
+    // status bar and the navigation bar like every other screen.
+    BackHandler { if (showMap && saved.isNotEmpty()) showMap = false else onDismiss() }
+    Box(Modifier.fillMaxSize()) {
         if (showMap) {
             MapPicker(
                 location = location,

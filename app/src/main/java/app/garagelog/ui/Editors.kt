@@ -464,6 +464,21 @@ fun FuelEditor(nav: Navigator, vehicleId: Long, fuelId: Long?) {
         nav.back()
     }
 
+    if (showPicker) {
+        StationPickerDialog(
+            here = here,
+            onPick = { st ->
+                station = st.name
+                stationId = st.id
+                stationNote = null
+                showPicker = false
+            },
+            onLocation = { here = it },
+            onDismiss = { showPicker = false }
+        )
+        return
+    }
+
     EditorScaffold(
         title = if (existing == null) "Add fill-up" else "Edit fill-up",
         accent = Accents.Fuel,
@@ -506,20 +521,6 @@ fun FuelEditor(nav: Navigator, vehicleId: Long, fuelId: Long?) {
         CheckRow(full, { full = it }, "Filled the tank", "MPG is calculated between full fill-ups")
         CheckRow(missed, { missed = it }, "Missed logging the previous fill-up", "Skips the MPG for this tank so it isn't wrong")
         PlainField(notes, { notes = it }, "Notes", singleLine = false)
-    }
-
-    if (showPicker) {
-        StationPickerDialog(
-            here = here,
-            onPick = { s ->
-                station = s.name
-                stationId = s.id
-                stationNote = null
-                showPicker = false
-            },
-            onLocation = { here = it },
-            onDismiss = { showPicker = false }
-        )
     }
 
     warning?.let { w ->

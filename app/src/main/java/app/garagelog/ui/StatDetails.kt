@@ -57,6 +57,7 @@ import app.garagelog.data.milesPerDay
 import app.garagelog.data.monthlyTotals
 import app.garagelog.data.mpgByStation
 import app.garagelog.data.odometerTimeline
+import app.garagelog.data.priceStats
 import app.garagelog.data.today
 import java.time.LocalDate
 import java.time.Month
@@ -89,7 +90,7 @@ fun StatDetailScreen(nav: Navigator, screen: Screen.StatDetail) {
     val data = remember(rev, vid) { VehicleData(repo.fuel(vid), repo.services(vid), repo.expenses(vid), repo.readings(vid)) }
     val (title, accent) = when (screen.kind) {
         StatKind.ODOMETER -> "Odometer" to Accents.Overview
-        StatKind.MPG -> "Fuel economy" to Accents.Fuel
+        StatKind.MPG -> "Fuel" to Accents.Fuel
         StatKind.COST_PER_MILE -> "Cost per mile" to Accents.Expenses
         StatKind.SPENDING -> "Spending" to Accents.Service
     }
@@ -247,18 +248,36 @@ private fun MpgDetail(modifier: Modifier, nav: Navigator, vid: Long, data: Vehic
     val points = remember(data, range) { computeMpg(data.fills).filter { it.date in range } }
     val byId = remember(data) { data.fills.associateBy { it.id } }
     val stations = remember(data, points) { mpgByStation(data.fills, points) }
-    if (points.isEmpty()) {
-        EmptyState("No MPG yet.\nIt's worked out between two full fill-ups, so it shows after your second full tank.")
+    val inRange = remember(data, range) { data.fills.filter { it.date in range }.sortedBy { it.date } }
+    val prices = remember(inRange) { priceStats(inRange) }
+    if (points.isEmpty() && prices == null) {
+        EmptyState("No fill-ups yet.\nMPG shows after your second full tank; prices after your first fill-up.")
         return
     }
-    val avg = points.sumOf { it.miles } / points.sumOf { it.gallons }
-    val best = points.maxBy { it.mpg }
-    val worst = points.minBy { it.mpg }
-    val median = points.map { it.mpg }.sorted()[points.size / 2]
+    val median = points.map { it.mpg }.sorted().let { if (it.isEmpty()) 0.0 else it[it.size / 2] }
     fun looksOff(mpg: Double) = points.size >= 4 && (mpg < median * 0.6 || mpg > median * 1.6)
     val offCount = points.count { looksOff(it.mpg) }
 
     LazyColumn(modifier, contentPadding = detailPadding, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        if (points.isEmpty()) {
+            item { Note("No MPG yet. It's worked out between two full fill-ups, so it shows after your second full tank.") }
+        } else mpgSection(nav, vid, points, stations, offCount, ::looksOff)
+        if (prices != null) priceSection(prices, inRange)
+        if (points.isNotEmpty()) tankList(nav, vid, points, byId, ::looksOff)
+    }
+}
+
+private fun androidx.compose.foundation.lazy.LazyListScope.mpgSection(
+    nav: Navigator,
+    vid: Long,
+    points: List<app.garagelog.data.MpgPoint>,
+    stations: List<app.garagelog.data.StationMpg>,
+    offCount: Int,
+    looksOff: (Double) -> Boolean
+) {
+    val avg = points.sumOf { it.miles } / points.sumOf { it.gallons }
+    val best = points.maxBy { it.mpg }
+    val worst = points.minBy { it.mpg }
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 StatTile("Average", String.format(Locale.US, "%.1f", avg), "${points.size} tank${if (points.size == 1) "" else "s"}", Accents.Fuel)
@@ -300,6 +319,40 @@ private fun MpgDetail(modifier: Modifier, nav: Navigator, vid: Long, data: Vehic
                 }
             }
         }
+}
+
+private fun androidx.compose.foundation.lazy.LazyListScope.priceSection(prices: app.garagelog.data.PriceStats, fills: List<FuelEntry>) {
+    item {
+        OverviewCard("Price per gallon") {
+            val priced = fills.filter { it.pricePerGallon > 0.0 }
+            if (priced.size >= 2) {
+                LineChart(priced.map { it.date.toDouble() }, priced.map { it.pricePerGallon }, Accents.Expenses)
+            }
+            InfoRow("Average paid", Fmt.pricePerGallon(prices.average))
+            InfoRow("Lowest", "${Fmt.pricePerGallon(prices.lowest.pricePerGallon)} · ${Fmt.date(prices.lowest.date)}")
+            InfoRow("Highest", "${Fmt.pricePerGallon(prices.highest.pricePerGallon)} · ${Fmt.date(prices.highest.date)}")
+            if (priced.size >= 2) SubText("${Fmt.date(priced.first().date)} to ${Fmt.date(priced.last().date)}")
+        }
+    }
+    if (prices.byStation.size > 1) {
+        item {
+            OverviewCard("Price by station") {
+                prices.byStation.forEach { s ->
+                    InfoRow(s.station, "${Fmt.pricePerGallon(s.average)} · ${s.fillUps} fill-up${if (s.fillUps == 1) "" else "s"}")
+                }
+                SubText("Average paid at each, cheapest first. Prices move over time, so a station you mostly used months ago can look cheaper or pricier than it is now.")
+            }
+        }
+    }
+}
+
+private fun androidx.compose.foundation.lazy.LazyListScope.tankList(
+    nav: Navigator,
+    vid: Long,
+    points: List<app.garagelog.data.MpgPoint>,
+    byId: Map<Long, FuelEntry>,
+    looksOff: (Double) -> Boolean
+) {
         item { SectionTitle("Every tank") }
         items(points.reversed(), key = { it.fuelId }) { p ->
             val f = byId[p.fuelId]
@@ -319,7 +372,6 @@ private fun MpgDetail(modifier: Modifier, nav: Navigator, vid: Long, data: Vehic
             )
         }
         item { SubText("MPG is worked out between full fill-ups. Partial fills add their gallons to the tank they're in.") }
-    }
 }
 
 // ---------------- Cost per mile ----------------

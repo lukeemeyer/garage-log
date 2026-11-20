@@ -51,6 +51,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.material3.TextButton
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextOverflow
@@ -308,11 +309,12 @@ private fun AddButton(label: String, onClick: () -> Unit) {
 }
 
 @Composable
-internal fun SubText(text: String) {
+internal fun SubText(text: String, modifier: Modifier = Modifier) {
     Text(
         text,
         style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = modifier
     )
 }
 
@@ -333,6 +335,19 @@ private fun FuelTab(nav: Navigator, vehicleId: Long, rev: Int, filter: DateFilte
         return
     }
     LazyColumn(contentPadding = listPadding, verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        item(key = "trends") {
+            val gal = fills.sumOf { it.gallons }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                SubText(
+                    "${fills.size} fill-up${if (fills.size == 1) "" else "s"}" +
+                        (if (gal > 0.0) " · avg ${Fmt.pricePerGallon(fills.sumOf { it.total } / gal)}" else ""),
+                    modifier = Modifier.weight(1f)
+                )
+                TextButton(onClick = { nav.go(Screen.StatDetail(vehicleId, StatKind.MPG, filter)) }) {
+                    Text("Price & MPG charts")
+                }
+            }
+        }
         items(fills, key = { it.id }) { f ->
             val mpg = mpgById[f.id]
             val extras = buildList {

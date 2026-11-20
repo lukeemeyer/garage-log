@@ -211,6 +211,30 @@ fun mpgByStation(fills: List<FuelEntry>, points: List<MpgPoint>): List<StationMp
         .sortedByDescending { it.tanks }
 }
 
+/** What you've paid per gallon. Averages are weighted by gallons (total paid / gallons). */
+data class PriceStats(
+    val average: Double,
+    val lowest: FuelEntry,
+    val highest: FuelEntry,
+    val byStation: List<StationPrice>
+)
+
+data class StationPrice(val station: String, val fillUps: Int, val average: Double)
+
+fun priceStats(fills: List<FuelEntry>): PriceStats? {
+    val priced = fills.filter { it.pricePerGallon > 0.0 && it.gallons > 0.0 }
+    if (priced.isEmpty()) return null
+    val byStation = priced.groupBy { it.station.trim().ifBlank { "No station" } }
+        .map { (name, fs) -> StationPrice(name, fs.size, fs.sumOf { it.total } / fs.sumOf { it.gallons }) }
+        .sortedBy { it.average }
+    return PriceStats(
+        average = priced.sumOf { it.total } / priced.sumOf { it.gallons },
+        lowest = priced.minBy { it.pricePerGallon },
+        highest = priced.maxBy { it.pricePerGallon },
+        byStation = byStation
+    )
+}
+
 // ---------------- Reminders ----------------
 
 enum class DueState { OVERDUE, SOON, OK }
