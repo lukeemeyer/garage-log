@@ -15,10 +15,13 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -26,6 +29,7 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -41,6 +45,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
@@ -73,7 +79,8 @@ private class PickerWords(
     val mapTitle: String,
     val one: String,
     val many: String,
-    val forgetText: String
+    val forgetText: String,
+    val nameHint: String
 )
 
 private fun wordsFor(kind: PlaceKind) = when (kind) {
@@ -83,7 +90,8 @@ private fun wordsFor(kind: PlaceKind) = when (kind) {
         mapTitle = "Nearby stations",
         one = "station",
         many = "gas stations",
-        forgetText = "Past fill-ups keep the station name; it just won't be suggested any more."
+        forgetText = "Past fill-ups keep the station name; it just won't be suggested any more.",
+        nameHint = "Or search by name, e.g. Costco"
     )
     PlaceKind.SHOP -> PickerWords(
         title = "Pick a shop",
@@ -91,7 +99,8 @@ private fun wordsFor(kind: PlaceKind) = when (kind) {
         mapTitle = "Nearby shops",
         one = "shop",
         many = "repair shops, dealers and tire shops",
-        forgetText = "Past services keep the shop name; it just won't be suggested any more."
+        forgetText = "Past services keep the shop name; it just won't be suggested any more.",
+        nameHint = "Or search by name, e.g. Discount Tire"
     )
 }
 
@@ -285,7 +294,14 @@ private fun MapPicker(
         }
     }
 
-    fun runSearch(label: String, block: () -> StationSearch.Result) {
+    var nameQuery by remember { mutableStateOf("") }
+    val focus = LocalFocusManager.current
+
+    fun runSearch(
+        label: String,
+        emptyText: String = "No ${words.many} here. Move or zoom out a little and tap Search this area.",
+        block: () -> StationSearch.Result
+    ) {
         searching = true
         selected = null
         status = label
@@ -295,13 +311,31 @@ private fun MapPicker(
             r.onSuccess { found ->
                 results = found.stations
                 status = when {
-                    found.stations.isEmpty() -> "No ${words.many} here. Move or zoom out a little and tap Search this area."
+                    found.stations.isEmpty() -> emptyText
                     found.maybeMore -> "Showing the first ${found.stations.size}. Zoom in and search again to see the rest. Tap your ${words.one}."
                     else -> "Found ${found.stations.size}. Tap your ${words.one}."
                 }
             }.onFailure {
                 status = it.message ?: "Couldn't load ${words.many}. Try again in a moment."
             }
+        }
+    }
+
+    /** Places on screen with this name, for when the type search misses one. */
+    fun searchName() {
+        val n = nameQuery.trim()
+        if (n.isEmpty()) return
+        focus.clearFocus()
+        if (mapView.zoomLevelDouble < 9.0) {
+            status = "Zoom in to your area, then search for the name."
+            return
+        }
+        val box = mapView.boundingBox
+        runSearch(
+            "Looking for \"$n\" on screen…",
+            emptyText = "Nothing called \"$n\" on screen. Check the spelling, or move the map and search again."
+        ) {
+            StationSearch.byName(kind, n, box.latSouth, box.lonWest, box.latNorth, box.lonEast)
         }
     }
 
@@ -389,6 +423,24 @@ private fun MapPicker(
                     .padding(8.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
+                Card(Modifier.fillMaxWidth()) {
+                    Row(Modifier.padding(start = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedTextField(
+                            value = nameQuery,
+                            onValueChange = { nameQuery = it },
+                            placeholder = { Text(words.nameHint) },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                            keyboardActions = KeyboardActions(onSearch = { if (!searching) searchName() }),
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(vertical = 6.dp)
+                        )
+                        IconButton(onClick = { searchName() }, enabled = !searching && nameQuery.isNotBlank()) {
+                            Icon(Icons.Filled.Search, contentDescription = "Search by name")
+                        }
+                    }
+                }
                 FilledTonalButton(onClick = { searchVisible() }, enabled = !searching) {
                     Text(if (searching) "Searching…" else "Search this area")
                 }

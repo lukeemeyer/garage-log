@@ -141,8 +141,11 @@ object StationSearch {
 
     /** What to look for, for one kind of place. */
     private class PlaceQuery(
-        /** Nominatim search words, asked one after another (one request a second). */
-        val phrases: List<String>,
+        /**
+         * Nominatim searches, asked one after another (one request a second): a type word
+         * ("amenity" = one of Nominatim's special phrases) or words in the name ("q").
+         */
+        val searches: List<Pair<String, String>>,
         /** OpenStreetMap "key/value" tags to keep from Nominatim's answers; null keeps all. */
         val keep: Set<String>?,
         /** The same places as an Overpass filter. */
@@ -156,7 +159,7 @@ object StationSearch {
     )
 
     private val FUEL = PlaceQuery(
-        phrases = listOf("fuel"),
+        searches = listOf("amenity" to "fuel"),
         keep = null,
         overpass = "nwr[\"amenity\"=\"fuel\"]",
         overpassWhenEmpty = false,
@@ -164,9 +167,14 @@ object StationSearch {
         unnamed = { "Gas station" }
     )
 
-    /** Repair shops (Jiffy Lube, Firestone…), dealerships and tire shops. */
+    /**
+     * Repair shops (Jiffy Lube, Firestone…), dealerships and tire shops. Nominatim has type
+     * words for repair shops and car dealers ("Car Shop") but none for tire shops, so those
+     * are found by "tire"/"tires" in the name (Discount Tire, Big O Tires…) and kept only
+     * if they're tagged as one of these shops.
+     */
     private val SHOP = PlaceQuery(
-        phrases = listOf("car repair", "car dealer", "tyres"),
+        searches = listOf("amenity" to "car repair", "amenity" to "car shop", "q" to "tire", "q" to "tires"),
         keep = setOf("shop/car_repair", "shop/car", "shop/tyres"),
         overpass = "nwr[\"shop\"~\"^(car_repair|car|tyres)$\"]",
         overpassWhenEmpty = true,
@@ -209,9 +217,9 @@ object StationSearch {
         val found = mutableListOf<Found>()
         var maybeMore = false
         var answered = false
-        for (phrase in spec.phrases) {
+        for ((param, words) in spec.searches) {
             try {
-                val r = nominatim(spec, phrase, south, west, north, east)
+                val r = nominatim(param, words, spec.keep, spec.unnamed, south, west, north, east)
                 found.addAll(r.stations)
                 maybeMore = maybeMore || r.maybeMore
                 answered = true
@@ -246,21 +254,40 @@ object StationSearch {
         else -> "Couldn't load $noun (${errors.firstOrNull()?.message ?: "unknown error"})."
     }
 
-    private fun nominatim(spec: PlaceQuery, phrase: String, south: Double, west: Double, north: Double, east: Double): Result {
+    /**
+     * Blocking: places on screen whose name matches [name] ("Discount Tire"), of any kind.
+     * For when the type search misses one.
+     */
+    fun byName(kind: PlaceKind, name: String, south: Double, west: Double, north: Double, east: Double): Result {
+        val spec = spec(kind)
+        try {
+            return nominatim("q", name.trim(), null, spec.unnamed, south, west, north, east)
+        } catch (e: Exception) {
+            throw SearchFailed(explain(listOf(e), spec.noun))
+        }
+    }
+
+    private fun nominatim(
+        param: String,
+        words: String,
+        keep: Set<String>?,
+        unnamed: (String) -> String,
+        south: Double, west: Double, north: Double, east: Double
+    ): Result {
         synchronized(this) {
             val wait = lastNominatim + 1_100 - System.currentTimeMillis()
             if (wait > 0) Thread.sleep(wait)
             lastNominatim = System.currentTimeMillis()
         }
         val box = String.format(Locale.US, "%.6f,%.6f,%.6f,%.6f", west, north, east, south)
-        val amenity = URLEncoder.encode(phrase, "UTF-8")
-        val url = "$NOMINATIM?format=jsonv2&amenity=$amenity&viewbox=$box&bounded=1&limit=$LIMIT&addressdetails=1&extratags=1"
+        val value = URLEncoder.encode(words, "UTF-8")
+        val url = "$NOMINATIM?format=jsonv2&$param=$value&viewbox=$box&bounded=1&limit=$LIMIT&addressdetails=1&extratags=1"
         val arr = org.json.JSONArray(Http.get(url, connectMs = 10_000, readMs = 15_000))
         val out = mutableListOf<Found>()
         for (i in 0 until arr.length()) {
             val o = arr.getJSONObject(i)
             val type = o.optString("type", "")
-            if (spec.keep != null && "${o.optString("category", "")}/$type" !in spec.keep) continue
+            if (keep != null && "${o.optString("category", "")}/$type" !in keep) continue
             val lat = o.optString("lat").toDoubleOrNull() ?: continue
             val lon = o.optString("lon").toDoubleOrNull() ?: continue
             val extra = o.optJSONObject("extratags") ?: JSONObject()
@@ -268,7 +295,7 @@ object StationSearch {
             val brand = extra.optString("brand", "")
             val street = listOf(addr.optString("house_number", ""), addr.optString("road", "")).filter { it.isNotBlank() }.joinToString(" ")
             val city = listOf("city", "town", "village", "hamlet", "suburb").map { addr.optString(it, "") }.firstOrNull { it.isNotBlank() }.orEmpty()
-            val name = o.optString("name", "").ifBlank { brand }.ifBlank { spec.unnamed(type) }
+            val name = o.optString("name", "").ifBlank { brand }.ifBlank { unnamed(type) }
             out.add(
                 Found(
                     osmId = "${o.optString("osm_type")}/${o.optLong("osm_id")}",
