@@ -9,7 +9,8 @@ no internet permission, so it can't send anything anywhere.
 - **Fuel log** with gallons, price and total (enter any two and it works out the third),
   partial fills, and MPG calculated between full tanks
 - **Service records** with several line items per visit (oil change $45, filter $12…),
-  the shop, notes, and attached receipts
+  the shop (picked from your saved shops or found on the map, like gas stations), notes,
+  and attached receipts
 - **Documents** per vehicle (registration, insurance card, title, manuals) from a file or the camera
 - **Reminders** by date and/or mileage that repeat (every 6 months or 5,000 mi, whichever
   comes first), with a phone notification when overdue

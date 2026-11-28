@@ -2,11 +2,13 @@
 
 package app.garagelog.ui
 
+import android.location.Location
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Place
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -27,8 +29,10 @@ import androidx.compose.ui.unit.dp
 import app.garagelog.Graph
 import app.garagelog.data.Document
 import app.garagelog.data.Expense
+import app.garagelog.data.PlaceKind
 import app.garagelog.data.ServiceItem
 import app.garagelog.data.ServiceRecord
+import app.garagelog.data.Shops
 import app.garagelog.data.TypeKind
 import app.garagelog.data.odometerWarning
 import app.garagelog.data.today
@@ -48,6 +52,9 @@ fun ServiceEditor(nav: Navigator, vehicleId: Long, serviceId: Long?) {
     var date by remember { mutableStateOf(existing?.date ?: today()) }
     var odometer by remember { mutableStateOf(existing?.odometer?.let { Fmt.plain(it, 1) } ?: "") }
     var shop by remember { mutableStateOf(existing?.shop ?: "") }
+    var shopId by remember { mutableStateOf(existing?.shopId) }
+    var showShopPicker by remember { mutableStateOf(false) }
+    var here by remember { mutableStateOf<Location?>(null) }
     var notes by remember { mutableStateOf(existing?.notes ?: "") }
     var error by remember { mutableStateOf<String?>(null) }
     var warning by remember { mutableStateOf<String?>(null) }
@@ -94,6 +101,7 @@ fun ServiceEditor(nav: Navigator, vehicleId: Long, serviceId: Long?) {
             date = date,
             odometer = o,
             shop = shop.trim(),
+            shopId = shopId,
             notes = notes.trim(),
             items = used.map {
                 ServiceItem(name = it.name.trim().ifBlank { "Service" }, cost = round2(Fmt.parse(it.cost) ?: 0.0), typeId = it.typeId)
@@ -111,6 +119,28 @@ fun ServiceEditor(nav: Navigator, vehicleId: Long, serviceId: Long?) {
         }
         pending.commit()
         nav.back()
+    }
+
+    if (showShopPicker) {
+        AccentTheme(Accents.Service) {
+            StationPickerDialog(
+                here = here,
+                kind = PlaceKind.SHOP,
+                onPick = { st ->
+                    shop = st.name
+                    shopId = st.id
+                    showShopPicker = false
+                },
+                onDiy = {
+                    shop = Shops.DIY
+                    shopId = null
+                    showShopPicker = false
+                },
+                onLocation = { here = it },
+                onDismiss = { showShopPicker = false }
+            )
+        }
+        return
     }
 
     EditorScaffold(
@@ -136,7 +166,15 @@ fun ServiceEditor(nav: Navigator, vehicleId: Long, serviceId: Long?) {
             supporting = if (existing == null && lastOdo != null) "Last recorded: ${Fmt.miles(lastOdo)}" else null,
             decimals = 1
         )
-        PlainField(shop, { shop = it }, "Shop (or \"Did it myself\")")
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            PlainField(shop, {
+                shop = it
+                shopId = null
+            }, "Shop (or \"Did it myself\")", modifier = Modifier.weight(1f))
+            IconButton(onClick = { showShopPicker = true }) {
+                Icon(Icons.Filled.Place, contentDescription = "Pick a shop")
+            }
+        }
 
         SectionTitle("Work done")
         SuggestionRow(types.map { it.name } + "+ New type") { pick ->

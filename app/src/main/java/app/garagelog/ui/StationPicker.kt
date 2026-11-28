@@ -46,6 +46,8 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import app.garagelog.Graph
 import app.garagelog.R
+import app.garagelog.data.PlaceKind
+import app.garagelog.data.Shops
 import app.garagelog.data.Station
 import app.garagelog.data.distanceTo
 import app.garagelog.net.Locator
@@ -64,24 +66,58 @@ import java.util.Locale
 private fun distanceText(meters: Double): String =
     if (meters < 160) "${meters.toInt()} m" else String.format(Locale.US, "%.1f mi", meters / 1609.344)
 
+/** The words the picker uses for gas stations or for service shops. */
+private class PickerWords(
+    val title: String,
+    val yours: String,
+    val mapTitle: String,
+    val one: String,
+    val many: String,
+    val forgetText: String
+)
+
+private fun wordsFor(kind: PlaceKind) = when (kind) {
+    PlaceKind.FUEL -> PickerWords(
+        title = "Pick a station",
+        yours = "Your stations",
+        mapTitle = "Nearby stations",
+        one = "station",
+        many = "gas stations",
+        forgetText = "Past fill-ups keep the station name; it just won't be suggested any more."
+    )
+    PlaceKind.SHOP -> PickerWords(
+        title = "Pick a shop",
+        yours = "Your shops",
+        mapTitle = "Nearby shops",
+        one = "shop",
+        many = "repair shops, dealers and tire shops",
+        forgetText = "Past services keep the shop name; it just won't be suggested any more."
+    )
+}
+
 /**
- * Choose a station: one you've saved before (works offline), or pick one on the map
- * (needs internet for the map and the station list). Fills the screen; show it in place
- * of the editor, not on top of it.
+ * Choose a gas station or, with [PlaceKind.SHOP], the shop that did a service: one you've
+ * saved before (works offline), or pick one on the map (needs internet for the map and
+ * the list of places). Fills the screen; show it in place of the editor, not on top of it.
+ * [onDiy], when given, adds a "Did it myself" choice at the top.
  */
 @Composable
 fun StationPickerDialog(
     here: Location?,
     onPick: (Station) -> Unit,
     onLocation: (Location) -> Unit,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    kind: PlaceKind = PlaceKind.FUEL,
+    onDiy: (() -> Unit)? = null
 ) {
     val repo = Graph.repo
     val context = LocalContext.current
     val rev = repo.revision.intValue
+    val words = remember(kind) { wordsFor(kind) }
     var location by remember { mutableStateOf(here) }
     var hasPermission by remember { mutableStateOf(Locator.hasPermission(context)) }
-    var showMap by remember { mutableStateOf(repo.stations().isEmpty()) }
+    // Straight to the map when there's nothing saved to choose from.
+    var showMap by remember { mutableStateOf(onDiy == null && repo.stations(kind).isEmpty()) }
     var toDelete by remember { mutableStateOf<Station?>(null) }
     val askLocation = rememberLocationPermission { hasPermission = it }
 
@@ -96,7 +132,7 @@ fun StationPickerDialog(
 
     val saved = remember(rev, location) {
         val loc = location
-        val all = repo.stations()
+        val all = repo.stations(kind)
         if (loc == null) all.map { it to null } else {
             all.map { it to distanceTo(it, loc.latitude, loc.longitude) }
                 .sortedBy { it.second ?: Double.MAX_VALUE }
@@ -105,21 +141,24 @@ fun StationPickerDialog(
 
     // Drawn in the app's own window rather than a pop-up one, so it fits between the
     // status bar and the navigation bar like every other screen.
-    BackHandler { if (showMap && saved.isNotEmpty()) showMap = false else onDismiss() }
+    val hasList = saved.isNotEmpty() || onDiy != null
+    BackHandler { if (showMap && hasList) showMap = false else onDismiss() }
     Box(Modifier.fillMaxSize()) {
         if (showMap) {
             MapPicker(
+                kind = kind,
+                words = words,
                 location = location,
                 hasPermission = hasPermission,
                 askLocation = askLocation,
-                onBack = { if (saved.isEmpty()) onDismiss() else showMap = false },
+                onBack = { if (hasList) showMap = false else onDismiss() },
                 onPick = onPick
             )
         } else {
             Scaffold(
                 topBar = {
                     TopAppBar(
-                        title = { Text("Pick a station") },
+                        title = { Text(words.title) },
                         navigationIcon = {
                             IconButton(onClick = onDismiss) { Icon(Icons.Filled.Close, contentDescription = "Close") }
                         }
@@ -137,12 +176,29 @@ fun StationPickerDialog(
                         Button(onClick = { showMap = true }, modifier = Modifier.fillMaxWidth()) {
                             Text("Find it on the map")
                         }
-                        SubText("The map needs an internet connection. Stations you've saved below work offline.")
+                        SubText("The map needs an internet connection. ${words.yours} below work offline.")
                     }
                     if (!hasPermission) {
                         item { TextButton(onClick = askLocation) { Text("Use my location to sort by distance") } }
                     }
-                    item { SectionTitle("Your stations") }
+                    if (onDiy != null) {
+                        item {
+                            Card(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onDiy() }
+                            ) {
+                                Column(Modifier.padding(horizontal = 12.dp, vertical = 12.dp)) {
+                                    Text(Shops.DIY, style = MaterialTheme.typography.titleMedium)
+                                    SubText("No shop; you did the work")
+                                }
+                            }
+                        }
+                    }
+                    item { SectionTitle(words.yours) }
+                    if (saved.isEmpty()) {
+                        item { SubText("None saved yet. Find one on the map, or type the name and it'll be saved here.") }
+                    }
                     items(saved, key = { it.first.id }) { (s, dist) ->
                         Card(
                             Modifier
@@ -173,7 +229,7 @@ fun StationPickerDialog(
     toDelete?.let { s ->
         ConfirmDialog(
             title = "Forget ${s.name}?",
-            text = "Past fill-ups keep the station name; it just won't be suggested any more.",
+            text = words.forgetText,
             confirmLabel = "Forget",
             onConfirm = {
                 repo.deleteStation(s.id)
@@ -186,6 +242,8 @@ fun StationPickerDialog(
 
 @Composable
 private fun MapPicker(
+    kind: PlaceKind,
+    words: PickerWords,
     location: Location?,
     hasPermission: Boolean,
     askLocation: () -> Unit,
@@ -237,12 +295,12 @@ private fun MapPicker(
             r.onSuccess { found ->
                 results = found.stations
                 status = when {
-                    found.stations.isEmpty() -> "No stations here. Move or zoom out a little and tap Search this area."
-                    found.maybeMore -> "Showing the first ${found.stations.size}. Zoom in and search again to see the rest. Tap your station."
-                    else -> "Found ${found.stations.size}. Tap your station."
+                    found.stations.isEmpty() -> "No ${words.many} here. Move or zoom out a little and tap Search this area."
+                    found.maybeMore -> "Showing the first ${found.stations.size}. Zoom in and search again to see the rest. Tap your ${words.one}."
+                    else -> "Found ${found.stations.size}. Tap your ${words.one}."
                 }
             }.onFailure {
-                status = it.message ?: "Couldn't load stations. Try again in a moment."
+                status = it.message ?: "Couldn't load ${words.many}. Try again in a moment."
             }
         }
     }
@@ -254,8 +312,8 @@ private fun MapPicker(
             return
         }
         val box = mapView.boundingBox
-        runSearch("Looking for gas stations on screen…") {
-            StationSearch.inBox(box.latSouth, box.lonWest, box.latNorth, box.lonEast)
+        runSearch("Looking for ${words.many} on screen…") {
+            StationSearch.inBox(kind, box.latSouth, box.lonWest, box.latNorth, box.lonEast)
         }
     }
 
@@ -278,7 +336,7 @@ private fun MapPicker(
     LaunchedEffect(location) {
         val loc = location
         if (loc != null && results.isEmpty() && !searching) {
-            runSearch("Looking for gas stations near you…") { StationSearch.near(loc.latitude, loc.longitude, 2500) }
+            runSearch("Looking for ${words.many} near you…") { StationSearch.near(kind, loc.latitude, loc.longitude, 2500) }
         } else if (loc == null) {
             status = "Move the map to your area and tap Search this area."
         }
@@ -309,7 +367,7 @@ private fun MapPicker(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Nearby stations") },
+                title = { Text(words.mapTitle) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
@@ -348,7 +406,7 @@ private fun MapPicker(
                 val s = selected
                 Column(Modifier.padding(12.dp)) {
                     if (s == null) {
-                        Text(status ?: "Tap your station on the map.", style = MaterialTheme.typography.bodyMedium)
+                        Text(status ?: "Tap your ${words.one} on the map.", style = MaterialTheme.typography.bodyMedium)
                     } else {
                         Text(s.name, style = MaterialTheme.typography.titleMedium)
                         val sub = listOfNotNull(
@@ -360,10 +418,11 @@ private fun MapPicker(
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Button(onClick = {
                                 val id = repo.saveStation(
-                                    Station(name = s.name, brand = s.brand, address = s.address, latitude = s.lat, longitude = s.lon, osmId = s.osmId)
+                                    Station(name = s.name, brand = s.brand, address = s.address, latitude = s.lat, longitude = s.lon,
+                                        osmId = s.osmId, kind = kind)
                                 )
                                 repo.station(id)?.let(onPick)
-                            }) { Text("Use this station") }
+                            }) { Text("Use this ${words.one}") }
                             TextButton(onClick = { selected = null }) { Text("Cancel") }
                         }
                     }

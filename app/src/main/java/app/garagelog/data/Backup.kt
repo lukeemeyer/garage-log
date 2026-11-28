@@ -19,7 +19,7 @@ object Backup {
 
     private const val FORMAT = "glovebox"
     private val ACCEPTED_FORMATS = setOf("glovebox", "garagelog")
-    private const val FORMAT_VERSION = 2
+    private const val FORMAT_VERSION = 3
     private const val DATA_ENTRY = "data.json"
     private const val DOCS_PREFIX = "docs/"
 
@@ -130,6 +130,7 @@ object Backup {
 
             repo.replaceAll(snapshot)
             if (version < 2) repo.relinkTypesByName()
+            if (version < 3) repo.linkShopsByName()
 
             // Swap the document files only after the database restore succeeded.
             val docsDir = repo.docsDir
@@ -218,6 +219,7 @@ object Backup {
         put("date", dayText(date))
         put("odometer", odometer)
         put("shop", shop)
+        put("shopId", shopId ?: JSONObject.NULL)
         put("notes", notes)
         put("items", JSONArray().apply {
             items.forEach { item ->
@@ -239,7 +241,8 @@ object Backup {
         notes = optString("notes", ""),
         items = optJSONArray("items").objects().map {
             ServiceItem(name = it.getString("name"), cost = it.optDouble("cost", 0.0), typeId = it.longOrNull("typeId"))
-        }
+        },
+        shopId = longOrNull("shopId")
     )
 
     private fun Expense.toJson() = JSONObject().apply {
@@ -366,6 +369,7 @@ object Backup {
         put("latitude", latitude ?: JSONObject.NULL)
         put("longitude", longitude ?: JSONObject.NULL)
         put("osmId", osmId)
+        put("kind", kind.name)
     }
 
     private fun JSONObject.toStation() = Station(
@@ -375,7 +379,8 @@ object Backup {
         address = optString("address", ""),
         latitude = doubleOrNull("latitude"),
         longitude = doubleOrNull("longitude"),
-        osmId = optString("osmId", "")
+        osmId = optString("osmId", ""),
+        kind = PlaceKind.entries.firstOrNull { it.name == optString("kind") } ?: PlaceKind.FUEL
     )
 
     private fun OdometerReading.toJson() = JSONObject().apply {

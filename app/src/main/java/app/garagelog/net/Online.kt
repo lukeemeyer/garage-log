@@ -12,6 +12,7 @@ import android.os.Bundle
 import android.os.Looper
 import androidx.core.content.ContextCompat
 import app.garagelog.BuildConfig
+import app.garagelog.data.PlaceKind
 import app.garagelog.data.Spec
 import app.garagelog.data.SpecFields
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -25,7 +26,7 @@ import kotlin.coroutines.resume
 
 /**
  * The only parts of Glovebox that use the internet, and only when you ask:
- * VIN lookup (NHTSA) and finding gas stations on the map (OpenStreetMap).
+ * VIN lookup (NHTSA) and finding gas stations or shops on the map (OpenStreetMap).
  * Everything else works without a connection.
  */
 object Http {
@@ -118,8 +119,9 @@ object VinDecoder {
 }
 
 /**
- * Gas stations from OpenStreetMap. Asks OpenStreetMap's own search (Nominatim) first,
- * which answers quickly; if that fails, tries the Overpass servers, which are often busy.
+ * Gas stations, or shops that do services, from OpenStreetMap. Asks OpenStreetMap's own
+ * search (Nominatim) first, which answers quickly; if that fails, tries the Overpass
+ * servers, which are often busy.
  */
 object StationSearch {
     data class Found(
@@ -137,6 +139,52 @@ object StationSearch {
     /** Every source failed; [message] says why in plain words. */
     class SearchFailed(message: String) : Exception(message)
 
+    /** What to look for, for one kind of place. */
+    private class PlaceQuery(
+        /** Nominatim search words, asked one after another (one request a second). */
+        val phrases: List<String>,
+        /** OpenStreetMap "key/value" tags to keep from Nominatim's answers; null keeps all. */
+        val keep: Set<String>?,
+        /** The same places as an Overpass filter. */
+        val overpass: String,
+        /** Ask Overpass too when Nominatim finds nothing (its search words may miss). */
+        val overpassWhenEmpty: Boolean,
+        /** Plural word for messages. */
+        val noun: String,
+        /** Name for a place with none, from its OpenStreetMap type. */
+        val unnamed: (String) -> String
+    )
+
+    private val FUEL = PlaceQuery(
+        phrases = listOf("fuel"),
+        keep = null,
+        overpass = "nwr[\"amenity\"=\"fuel\"]",
+        overpassWhenEmpty = false,
+        noun = "stations",
+        unnamed = { "Gas station" }
+    )
+
+    /** Repair shops (Jiffy Lube, Firestone…), dealerships and tire shops. */
+    private val SHOP = PlaceQuery(
+        phrases = listOf("car repair", "car dealer", "tyres"),
+        keep = setOf("shop/car_repair", "shop/car", "shop/tyres"),
+        overpass = "nwr[\"shop\"~\"^(car_repair|car|tyres)$\"]",
+        overpassWhenEmpty = true,
+        noun = "shops",
+        unnamed = { type ->
+            when (type) {
+                "car" -> "Car dealer"
+                "tyres" -> "Tire shop"
+                else -> "Repair shop"
+            }
+        }
+    )
+
+    private fun spec(kind: PlaceKind) = when (kind) {
+        PlaceKind.FUEL -> FUEL
+        PlaceKind.SHOP -> SHOP
+    }
+
     private const val NOMINATIM = "https://nominatim.openstreetmap.org/search"
     private const val LIMIT = 50
     private val OVERPASS = listOf(
@@ -147,55 +195,72 @@ object StationSearch {
     /** Nominatim allows one request a second. */
     private var lastNominatim = 0L
 
-    /** Blocking: stations within about [radiusMeters] of a point. */
-    fun near(lat: Double, lon: Double, radiusMeters: Int = 2500): Result {
+    /** Blocking: places within about [radiusMeters] of a point. */
+    fun near(kind: PlaceKind, lat: Double, lon: Double, radiusMeters: Int = 2500): Result {
         val dLat = radiusMeters / 111_320.0
         val dLon = radiusMeters / (111_320.0 * Math.cos(Math.toRadians(lat)).coerceAtLeast(0.01))
-        return inBox(lat - dLat, lon - dLon, lat + dLat, lon + dLon)
+        return inBox(kind, lat - dLat, lon - dLon, lat + dLat, lon + dLon)
     }
 
-    /** Blocking: stations inside the box that's visible on the map. */
-    fun inBox(south: Double, west: Double, north: Double, east: Double): Result {
+    /** Blocking: places inside the box that's visible on the map. */
+    fun inBox(kind: PlaceKind, south: Double, west: Double, north: Double, east: Double): Result {
+        val spec = spec(kind)
         val errors = mutableListOf<Exception>()
-        try {
-            return nominatim(south, west, north, east)
-        } catch (e: Exception) {
-            errors.add(e)
-        }
-        val area = String.format(Locale.US, "(%.6f,%.6f,%.6f,%.6f)", south, west, north, east)
-        for (server in OVERPASS) {
+        val found = mutableListOf<Found>()
+        var maybeMore = false
+        var answered = false
+        for (phrase in spec.phrases) {
             try {
-                return Result(overpass(server, area), false)
+                val r = nominatim(spec, phrase, south, west, north, east)
+                found.addAll(r.stations)
+                maybeMore = maybeMore || r.maybeMore
+                answered = true
             } catch (e: Exception) {
                 errors.add(e)
             }
         }
-        throw SearchFailed(explain(errors))
+        val merged = found.distinctBy { it.osmId }
+        if (answered && (merged.isNotEmpty() || !spec.overpassWhenEmpty)) return Result(merged, maybeMore)
+
+        val area = String.format(Locale.US, "(%.6f,%.6f,%.6f,%.6f)", south, west, north, east)
+        for (server in OVERPASS) {
+            try {
+                return Result(overpass(server, spec, area), false)
+            } catch (e: Exception) {
+                errors.add(e)
+            }
+        }
+        // Nominatim answered (with nothing) and Overpass is busy: that's still an answer.
+        if (answered) return Result(merged, maybeMore)
+        throw SearchFailed(explain(errors, spec.noun))
     }
 
     /** One plain reason for the person, from whatever went wrong. */
-    private fun explain(errors: List<Exception>): String = when {
+    private fun explain(errors: List<Exception>, noun: String): String = when {
         errors.isNotEmpty() && errors.all { it is java.net.UnknownHostException || it is java.net.ConnectException } ->
-            "No internet connection. Your saved stations still work offline."
+            "No internet connection. Your saved $noun still work offline."
         errors.any { it is Http.HttpError && it.code == 429 } ->
             "Too many searches in a row. Wait a minute and try again."
         errors.any { it is java.net.SocketTimeoutException || (it is Http.HttpError && it.code >= 500) } ->
-            "The OpenStreetMap station services are busy right now. Try again in a minute."
-        else -> "Couldn't load stations (${errors.firstOrNull()?.message ?: "unknown error"})."
+            "The OpenStreetMap search services are busy right now. Try again in a minute."
+        else -> "Couldn't load $noun (${errors.firstOrNull()?.message ?: "unknown error"})."
     }
 
-    private fun nominatim(south: Double, west: Double, north: Double, east: Double): Result {
+    private fun nominatim(spec: PlaceQuery, phrase: String, south: Double, west: Double, north: Double, east: Double): Result {
         synchronized(this) {
             val wait = lastNominatim + 1_100 - System.currentTimeMillis()
             if (wait > 0) Thread.sleep(wait)
             lastNominatim = System.currentTimeMillis()
         }
         val box = String.format(Locale.US, "%.6f,%.6f,%.6f,%.6f", west, north, east, south)
-        val url = "$NOMINATIM?format=jsonv2&amenity=fuel&viewbox=$box&bounded=1&limit=$LIMIT&addressdetails=1&extratags=1"
+        val amenity = URLEncoder.encode(phrase, "UTF-8")
+        val url = "$NOMINATIM?format=jsonv2&amenity=$amenity&viewbox=$box&bounded=1&limit=$LIMIT&addressdetails=1&extratags=1"
         val arr = org.json.JSONArray(Http.get(url, connectMs = 10_000, readMs = 15_000))
         val out = mutableListOf<Found>()
         for (i in 0 until arr.length()) {
             val o = arr.getJSONObject(i)
+            val type = o.optString("type", "")
+            if (spec.keep != null && "${o.optString("category", "")}/$type" !in spec.keep) continue
             val lat = o.optString("lat").toDoubleOrNull() ?: continue
             val lon = o.optString("lon").toDoubleOrNull() ?: continue
             val extra = o.optJSONObject("extratags") ?: JSONObject()
@@ -203,7 +268,7 @@ object StationSearch {
             val brand = extra.optString("brand", "")
             val street = listOf(addr.optString("house_number", ""), addr.optString("road", "")).filter { it.isNotBlank() }.joinToString(" ")
             val city = listOf("city", "town", "village", "hamlet", "suburb").map { addr.optString(it, "") }.firstOrNull { it.isNotBlank() }.orEmpty()
-            val name = o.optString("name", "").ifBlank { brand }.ifBlank { "Gas station" }
+            val name = o.optString("name", "").ifBlank { brand }.ifBlank { spec.unnamed(type) }
             out.add(
                 Found(
                     osmId = "${o.optString("osm_type")}/${o.optLong("osm_id")}",
@@ -218,8 +283,8 @@ object StationSearch {
         return Result(out, arr.length() >= LIMIT)
     }
 
-    private fun overpass(server: String, area: String): List<Found> {
-        val query = "[out:json][timeout:12][maxsize:4000000];nwr[\"amenity\"=\"fuel\"]$area;out center tags 150;"
+    private fun overpass(server: String, spec: PlaceQuery, area: String): List<Found> {
+        val query = "[out:json][timeout:12][maxsize:4000000];${spec.overpass}$area;out center tags 150;"
         val json = JSONObject(Http.postForm(server, mapOf("data" to query), connectMs = 8_000, readMs = 15_000))
         val remark = json.optString("remark", "")
         if (remark.contains("error", ignoreCase = true) && !json.has("elements")) throw IllegalStateException(remark)
@@ -232,7 +297,8 @@ object StationSearch {
             val pLat = if (e.has("lat")) e.getDouble("lat") else center?.optDouble("lat") ?: continue
             val pLon = if (e.has("lon")) e.getDouble("lon") else center?.optDouble("lon") ?: continue
             val brand = tags.optString("brand", "")
-            val name = tags.optString("name", "").ifBlank { brand }.ifBlank { "Gas station" }
+            val type = tags.optString("shop", "").ifBlank { tags.optString("amenity", "") }
+            val name = tags.optString("name", "").ifBlank { brand }.ifBlank { spec.unnamed(type) }
             val street = listOf(tags.optString("addr:housenumber", ""), tags.optString("addr:street", ""))
                 .filter { it.isNotBlank() }.joinToString(" ")
             val address = listOf(street, tags.optString("addr:city", "")).filter { it.isNotBlank() }.joinToString(", ")

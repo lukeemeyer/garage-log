@@ -12,6 +12,7 @@ import android.database.sqlite.SQLiteOpenHelper
  *       interval-based reminders.
  *  v3 — reminders are for services only (expense categories lose their intervals).
  *  v4 — numbers rounded to the decimals the app keeps; "Vehicle purchase" category.
+ *  v5 — saved places get a kind (gas station or service shop); services link to a shop.
  *  A fresh install runs v1 then every upgrade step, so a new database and an upgraded
  *  one always end up identical.
  */
@@ -45,11 +46,15 @@ class GarageDb(context: Context) : SQLiteOpenHelper(context, NAME, null, VERSION
         if (oldVersion < 4) {
             Schema.V4.forEach { db.execSQL(it) }
         }
+        if (oldVersion < 5) {
+            Schema.V5.forEach { db.execSQL(it) }
+            Schema.SHOPS_FROM_NAMES.forEach { db.execSQL(it) }
+        }
     }
 
     companion object {
         const val NAME = "garage.db"
-        const val VERSION = 4
+        const val VERSION = 5
 
         /** Child tables first, so deletes never trip a foreign key. */
         val TABLES_CHILD_FIRST = listOf(
@@ -206,6 +211,29 @@ object Schema {
             SELECT 'EXPENSE', 'Vehicle purchase', COALESCE((SELECT MAX(sort_order) FROM item_types), 0) + 1
             WHERE NOT EXISTS (SELECT 1 FROM item_types WHERE kind = 'EXPENSE'
                 AND lower(trim(name)) IN ('vehicle purchase', 'purchase', 'car purchase', 'purchase price'))"""
+    )
+
+    /** Saved places become gas stations or shops; services remember which shop. */
+    val V5 = listOf(
+        "ALTER TABLE stations ADD COLUMN kind TEXT NOT NULL DEFAULT 'FUEL'",
+        "ALTER TABLE services ADD COLUMN shop_id INTEGER"
+    )
+
+    private val DIY_SQL = Shops.DIY_NAMES.joinToString(", ") { "'$it'" }
+
+    /**
+     * Shop names already typed on services become saved shops (one per name, ignoring
+     * case and "Did it myself"), and those services are linked to them.
+     */
+    val SHOPS_FROM_NAMES = listOf(
+        """INSERT INTO stations (name, kind)
+            SELECT MIN(trim(s.shop)), 'SHOP' FROM services s
+            WHERE s.shop_id IS NULL AND trim(s.shop) <> '' AND lower(trim(s.shop)) NOT IN ($DIY_SQL)
+              AND NOT EXISTS (SELECT 1 FROM stations st WHERE st.kind = 'SHOP' AND lower(st.name) = lower(trim(s.shop)))
+            GROUP BY lower(trim(s.shop))""",
+        """UPDATE services SET shop_id = (
+            SELECT MIN(st.id) FROM stations st WHERE st.kind = 'SHOP' AND lower(st.name) = lower(trim(services.shop))
+        ) WHERE shop_id IS NULL AND trim(shop) <> ''"""
     )
 
     /** Runs after the default types are seeded: links existing records to types by name. */

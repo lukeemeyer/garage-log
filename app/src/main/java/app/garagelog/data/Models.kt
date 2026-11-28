@@ -47,7 +47,9 @@ data class ServiceRecord(
     val odometer: Double,
     val shop: String = "",
     val notes: String = "",
-    val items: List<ServiceItem> = emptyList()
+    val items: List<ServiceItem> = emptyList(),
+    /** The saved shop this was done at, if any; [shop] keeps the name either way. */
+    val shopId: Long? = null
 ) {
     val total: Double
         get() = items.sumOf { it.cost }
@@ -129,6 +131,10 @@ data class Spec(
     val sortOrder: Int = 0
 )
 
+/** What a saved place is for: gas stations for fill-ups, shops for services. */
+enum class PlaceKind { FUEL, SHOP }
+
+/** A saved place: a gas station, or a shop that does services (see [kind]). */
 data class Station(
     val id: Long = 0,
     val name: String,
@@ -136,8 +142,19 @@ data class Station(
     val address: String = "",
     val latitude: Double? = null,
     val longitude: Double? = null,
-    val osmId: String = ""
+    val osmId: String = "",
+    val kind: PlaceKind = PlaceKind.FUEL
 )
+
+object Shops {
+    /** What the shop picker fills in for work you did yourself. */
+    const val DIY = "Did it myself"
+
+    /** Names that mean you did the work yourself; never saved as a shop. Lower case. */
+    val DIY_NAMES = setOf("did it myself", "diy", "myself", "self", "me", "done myself", "i did it", "home")
+
+    fun isDiy(name: String) = name.trim().lowercase() in DIY_NAMES
+}
 
 data class OdometerReading(
     val id: Long = 0,

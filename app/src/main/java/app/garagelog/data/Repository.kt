@@ -136,8 +136,9 @@ class Repository(private val context: Context) {
         val items = s.items.map { item ->
             item.copy(typeId = item.typeId ?: serviceTypes.firstOrNull { it.name.equals(item.name.trim(), ignoreCase = true) }?.id)
         }
+        val record = s.copy(shopId = s.shopId?.takeIf { station(it) != null } ?: shopIdFor(s.shop))
         val id = tx { d ->
-            val newId = upsert("services", s.id, s.toValues())
+            val newId = upsert("services", s.id, record.toValues())
             d.delete("service_items", "service_id = ?", arrayOf(newId.toString()))
             for (item in items) d.insertOrThrow("service_items", null, item.toValues(newId))
             newId
@@ -363,20 +364,33 @@ class Repository(private val context: Context) {
         if (added.isNotEmpty()) saveSpecs(vehicleId, current + added)
     }
 
-    // ---------------- Stations ----------------
+    // ---------------- Stations and shops ----------------
 
-    fun stations(): List<Station> = q("SELECT * FROM stations ORDER BY name COLLATE NOCASE").mapAll { it.toStation() }
+    /** Saved gas stations, or saved service shops with [PlaceKind.SHOP]. */
+    fun stations(kind: PlaceKind = PlaceKind.FUEL): List<Station> =
+        q("SELECT * FROM stations WHERE kind = ? ORDER BY name COLLATE NOCASE", kind.name).mapAll { it.toStation() }
+
+    fun allStations(): List<Station> = q("SELECT * FROM stations ORDER BY id").mapAll { it.toStation() }
 
     fun station(id: Long): Station? = q("SELECT * FROM stations WHERE id = ?", id).mapAll { it.toStation() }.firstOrNull()
 
-    /** Saves a station, reusing an existing one with the same map id or name and location. */
+    /**
+     * Saves a station or shop, reusing a saved one of the same kind with the same map id,
+     * or the same name nearby. A shop typed by hand (no location) reuses a saved shop
+     * of that name; one picked on the map fills in a hand-typed one's location.
+     */
     fun saveStation(s: Station): Long {
         if (s.id == 0L) {
-            val dup = stations().firstOrNull { other ->
-                (s.osmId.isNotBlank() && other.osmId == s.osmId) ||
-                    (other.name.equals(s.name, ignoreCase = true) && distanceTo(other, s.latitude, s.longitude)?.let { it < 75.0 } == true)
-            }
+            val same = stations(s.kind)
+            val dup = same.firstOrNull { s.osmId.isNotBlank() && it.osmId == s.osmId }
+                ?: same.firstOrNull { other ->
+                    other.name.equals(s.name, ignoreCase = true) && distanceTo(other, s.latitude, s.longitude)?.let { it < 75.0 } == true
+                }
+                ?: same.takeIf { s.kind == PlaceKind.SHOP }?.firstOrNull { other ->
+                    other.name.equals(s.name.trim(), ignoreCase = true) && (s.latitude == null || other.latitude == null)
+                }
             if (dup != null) {
+                if (s.latitude == null && dup.latitude != null) return dup.id
                 upsert("stations", dup.id, s.copy(id = dup.id).toValues())
                 bump()
                 return dup.id
@@ -389,13 +403,31 @@ class Repository(private val context: Context) {
 
     fun deleteStation(id: Long) {
         db.execSQL("UPDATE fuel SET station_id = NULL WHERE station_id = ?", arrayOf(id.toString()))
+        db.execSQL("UPDATE services SET shop_id = NULL WHERE shop_id = ?", arrayOf(id.toString()))
         db.delete("stations", "id = ?", arrayOf(id.toString()))
         bump()
     }
 
-    /** Closest saved station within [maxMeters], with its distance. */
+    /**
+     * The saved shop for a name typed on a service, saving it as a new shop if needed.
+     * Null for a blank name or "Did it myself".
+     */
+    fun shopIdFor(name: String): Long? {
+        val n = name.trim()
+        if (n.isBlank() || Shops.isDiy(n)) return null
+        return stations(PlaceKind.SHOP).firstOrNull { it.name.equals(n, ignoreCase = true) }?.id
+            ?: saveStation(Station(name = n, kind = PlaceKind.SHOP))
+    }
+
+    /** Turns shop names on services into saved shops and links them (old backups). */
+    fun linkShopsByName() {
+        tx { d -> Schema.SHOPS_FROM_NAMES.forEach { d.execSQL(it) } }
+        bump()
+    }
+
+    /** Closest saved gas station within [maxMeters], with its distance. */
     fun nearestStation(lat: Double, lon: Double, maxMeters: Double): Pair<Station, Double>? =
-        stations().mapNotNull { s -> distanceTo(s, lat, lon)?.let { s to it } }
+        stations(PlaceKind.FUEL).mapNotNull { s -> distanceTo(s, lat, lon)?.let { s to it } }
             .filter { it.second <= maxMeters }
             .minByOrNull { it.second }
 
@@ -477,7 +509,7 @@ class Repository(private val context: Context) {
         documents = allDocuments(),
         types = allTypes(),
         specs = allSpecs(),
-        stations = stations(),
+        stations = allStations(),
         readings = allReadings()
     )
 
@@ -539,7 +571,7 @@ class Repository(private val context: Context) {
             }
             for (s in services) {
                 if (!haveService.add(odoKey(s.vehicleId, s.date, s.odometer))) { dupes++; continue }
-                val sid = d.insertOrThrow("services", null, s.toValues())
+                val sid = d.insertOrThrow("services", null, s.copy(shopId = s.shopId ?: shopIdFor(s.shop)).toValues())
                 for (item in s.items) d.insertOrThrow("service_items", null, item.toValues(sid))
                 added++
             }
@@ -615,6 +647,7 @@ class Repository(private val context: Context) {
         put("date", date)
         put("odometer", Round.odometer(odometer))
         put("shop", shop)
+        putOrNull("shop_id", shopId)
         put("notes", notes)
     }
 
@@ -683,6 +716,7 @@ class Repository(private val context: Context) {
         putOrNull("latitude", latitude)
         putOrNull("longitude", longitude)
         put("osm_id", osmId)
+        put("kind", kind.name)
     }
 
     private fun OdometerReading.toValues() = ContentValues().apply {
@@ -741,7 +775,8 @@ private fun Cursor.toService() = ServiceRecord(
     date = long("date"),
     odometer = dbl("odometer"),
     shop = str("shop"),
-    notes = str("notes")
+    notes = str("notes"),
+    shopId = longOrNull("shop_id")
 )
 
 private fun Cursor.toItem() = ServiceItem(
@@ -817,8 +852,11 @@ private fun Cursor.toStation() = Station(
     address = str("address"),
     latitude = dblOrNull("latitude"),
     longitude = dblOrNull("longitude"),
-    osmId = str("osm_id")
+    osmId = str("osm_id"),
+    kind = placeKind(str("kind"))
 )
+
+private fun placeKind(s: String) = PlaceKind.entries.firstOrNull { it.name == s } ?: PlaceKind.FUEL
 
 private fun Cursor.toReading() = OdometerReading(
     id = long("id"),
