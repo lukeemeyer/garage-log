@@ -351,6 +351,9 @@ fun VehicleEditor(nav: Navigator, vehicleId: Long?) {
 
 // ---------------- Fuel ----------------
 
+/** The three fill-up numbers that any two of work out the third. */
+private enum class FuelPart { GALLONS, PRICE, TOTAL }
+
 @Composable
 fun FuelEditor(nav: Navigator, vehicleId: Long, fuelId: Long?) {
     val repo = Graph.repo
@@ -401,6 +404,59 @@ fun FuelEditor(nav: Navigator, vehicleId: Long, fuelId: Long?) {
             "New station? Tap the pin to pick it on the map, or type the name and it'll be remembered here."
         } else {
             null
+        }
+    }
+
+    // Gallons, price and total: on leaving one of them, if only one is still empty
+    // it's worked out from the other two. A number the app worked out keeps
+    // following the other two until it's typed in by hand; nothing typed (or
+    // already saved) is ever overwritten. Clearing a field and leaving it
+    // recalculates it.
+    var autoPart by remember { mutableStateOf<FuelPart?>(null) }
+    var focusedPart by remember { mutableStateOf<FuelPart?>(null) }
+    var focusStartText by remember { mutableStateOf("") }
+
+    fun partText(part: FuelPart) = when (part) {
+        FuelPart.GALLONS -> gallons
+        FuelPart.PRICE -> price
+        FuelPart.TOTAL -> total
+    }
+
+    fun settleFuelNumbers() {
+        val g = Fmt.parse(gallons)
+        val p = Fmt.parse(price)
+        val t = Fmt.parse(total)
+        val empty = listOfNotNull(
+            FuelPart.GALLONS.takeIf { g == null },
+            FuelPart.PRICE.takeIf { p == null },
+            FuelPart.TOTAL.takeIf { t == null }
+        )
+        val target = when {
+            empty.size == 1 -> empty[0]
+            empty.isEmpty() -> autoPart
+            else -> null
+        } ?: return
+        val done = when (target) {
+            FuelPart.GALLONS -> if (p != null && t != null && p > 0.0) {
+                gallons = Fmt.plain(t / p, 3); true
+            } else false
+            FuelPart.PRICE -> if (g != null && t != null && g > 0.0) {
+                price = Fmt.plain(t / g, 2); true
+            } else false
+            FuelPart.TOTAL -> if (g != null && p != null) {
+                total = Fmt.plain(g * p, 2); true
+            } else false
+        }
+        if (done) autoPart = target
+    }
+
+    fun onPartFocus(part: FuelPart, isFocused: Boolean) {
+        if (isFocused) {
+            focusedPart = part
+            focusStartText = partText(part)
+        } else if (focusedPart == part) {
+            focusedPart = null
+            if (partText(part) != focusStartText) settleFuelNumbers()
         }
     }
 
@@ -484,6 +540,14 @@ fun FuelEditor(nav: Navigator, vehicleId: Long, fuelId: Long?) {
         accent = Accents.Fuel,
         onClose = { nav.back() },
         onSave = {
+            // Tapping Save doesn't take focus off the field being typed in, so
+            // settle the numbers here as if it had been left.
+            focusedPart?.let { part ->
+                if (partText(part) != focusStartText) {
+                    settleFuelNumbers()
+                    focusStartText = partText(part)
+                }
+            }
             val entry = buildEntry()
             if (entry != null) {
                 val w = odometerWarning(entry.date, entry.odometer, repo.odometerPoints(vehicleId, "fuel", entry.id))
@@ -515,9 +579,37 @@ fun FuelEditor(nav: Navigator, vehicleId: Long, fuelId: Long?) {
             supporting = if (existing == null && lastOdo != null) "Last recorded: ${Fmt.miles(lastOdo)}" else null,
             decimals = 1
         )
-        NumberField(gallons, { gallons = it }, "Gallons", suffix = "gal", supporting = gallonsHint, decimals = 3)
-        NumberField(price, { price = it }, "Price per gallon", prefix = "$", supporting = priceHint, decimals = 2)
-        NumberField(total, { total = it }, "Total cost", prefix = "$", supporting = totalHint ?: "Fill in any two of these three", decimals = 2)
+        NumberField(
+            gallons, {
+                gallons = it
+                if (autoPart == FuelPart.GALLONS) autoPart = null
+            }, "Gallons",
+            suffix = "gal",
+            supporting = if (autoPart == FuelPart.GALLONS) "Calculated from price and total" else gallonsHint,
+            decimals = 3,
+            onFocusChange = { onPartFocus(FuelPart.GALLONS, it) }
+        )
+        NumberField(
+            price, {
+                price = it
+                if (autoPart == FuelPart.PRICE) autoPart = null
+            }, "Price per gallon",
+            prefix = "$",
+            supporting = if (autoPart == FuelPart.PRICE) "Calculated from gallons and total" else priceHint,
+            decimals = 2,
+            onFocusChange = { onPartFocus(FuelPart.PRICE, it) }
+        )
+        NumberField(
+            total, {
+                total = it
+                if (autoPart == FuelPart.TOTAL) autoPart = null
+            }, "Total cost",
+            prefix = "$",
+            supporting = if (autoPart == FuelPart.TOTAL) "Calculated from gallons × price"
+                else totalHint ?: "Fill in any two of these three",
+            decimals = 2,
+            onFocusChange = { onPartFocus(FuelPart.TOTAL, it) }
+        )
         CheckRow(full, { full = it }, "Filled the tank", "MPG is calculated between full fill-ups")
         CheckRow(missed, { missed = it }, "Missed logging the previous fill-up", "Skips the MPG for this tank so it isn't wrong")
         PlainField(notes, { notes = it }, "Notes", singleLine = false)

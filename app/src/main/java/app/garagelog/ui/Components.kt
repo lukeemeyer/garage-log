@@ -28,6 +28,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DatePicker
@@ -50,7 +51,9 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -111,8 +114,11 @@ fun NumberField(
     supporting: String? = null,
     decimal: Boolean = true,
     /** Most digits allowed after the decimal point; extra ones aren't typed. */
-    decimals: Int? = null
+    decimals: Int? = null,
+    /** Told when the field gains or loses focus. With it, the keyboard's Done key also leaves the field. */
+    onFocusChange: ((Boolean) -> Unit)? = null
 ) {
+    val focusManager = LocalFocusManager.current
     OutlinedTextField(
         value = value,
         onValueChange = { new -> if (decimals == null || Fmt.fitsDecimals(new, decimals)) onValueChange(new) },
@@ -121,6 +127,9 @@ fun NumberField(
         keyboardOptions = KeyboardOptions(
             keyboardType = if (decimal) KeyboardType.Decimal else KeyboardType.Number
         ),
+        keyboardActions = if (onFocusChange != null) {
+            KeyboardActions(onDone = { focusManager.clearFocus() })
+        } else KeyboardActions.Default,
         prefix = if (prefix != null) {
             { Text(prefix) }
         } else null,
@@ -130,7 +139,7 @@ fun NumberField(
         supportingText = if (supporting != null) {
             { Text(supporting) }
         } else null,
-        modifier = modifier
+        modifier = if (onFocusChange != null) modifier.onFocusChanged { onFocusChange(it.isFocused) } else modifier
     )
 }
 
