@@ -416,10 +416,12 @@ fun SettingsScreen(nav: Navigator) {
 
             if (busy) Text("Working…", style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.primary)
 
+            UpdatesSection()
+
             SectionTitle("About")
             SubText(
                 "Glovebox ${BuildConfig.VERSION_NAME}. Your records stay on this phone. The internet is used only when " +
-                    "you open the station map or look up a VIN; everything else works offline."
+                    "you open the station map, look up a VIN or check for updates; everything else works offline."
             )
             SubText("Map data © OpenStreetMap contributors. VIN data from NHTSA's vPIC database.")
             Spacer(Modifier.height(32.dp))

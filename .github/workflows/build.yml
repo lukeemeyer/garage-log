@@ -52,11 +52,17 @@ jobs:
         if: env.SIGNED == 'true' && github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
+          COMMITS: ${{ toJSON(github.event.commits) }}
         run: |
+          # What's new: the first line of each commit in this push, as "- " lines.
+          # The app's Check for updates shows these lines.
+          printf '%s' "$COMMITS" | jq -r '.[]? | .message | split("\n")[0] | "- " + .' > notes.md || true
+          if [ ! -s notes.md ]; then git log -1 --format='- %s' > notes.md; fi
+          printf '\nSigned APK built from %s.\n' "${GITHUB_SHA::7}" >> notes.md
           gh release create "build-${GITHUB_RUN_NUMBER}" "out/garage-log-build-${GITHUB_RUN_NUMBER}.apk" \
             --target "$GITHUB_SHA" \
-            --title "Garage Log build ${GITHUB_RUN_NUMBER}" \
-            --notes "Signed APK built from ${GITHUB_SHA::7}. Open the .apk on your phone to install or update." \
+            --title "Glovebox build ${GITHUB_RUN_NUMBER}" \
+            --notes-file notes.md \
             --latest
 
       - name: Publish to the apk branch

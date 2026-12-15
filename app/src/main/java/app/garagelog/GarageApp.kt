@@ -26,7 +26,12 @@ class GarageApp : Application() {
             "Service reminders",
             NotificationManager.IMPORTANCE_DEFAULT
         ).apply { description = "Alerts when a service reminder comes due" }
-        getSystemService(NotificationManager::class.java)?.createNotificationChannel(channel)
+        val updates = NotificationChannel(
+            UPDATE_CHANNEL,
+            "App updates",
+            NotificationManager.IMPORTANCE_LOW
+        ).apply { description = "Says when an update you started from Settings has finished" }
+        getSystemService(NotificationManager::class.java)?.createNotificationChannels(listOf(channel, updates))
         scheduleBackgroundWork(this)
         setUpShortcuts()
         setUpMap()
@@ -62,6 +67,7 @@ class GarageApp : Application() {
 
     companion object {
         const val REMINDER_CHANNEL = "reminders"
+        const val UPDATE_CHANNEL = "updates"
         const val ACTION_ADD_FUEL = "app.glovebox.ADD_FUEL"
         const val ACTION_ADD_SERVICE = "app.glovebox.ADD_SERVICE"
         const val ACTION_ADD_EXPENSE = "app.glovebox.ADD_EXPENSE"
@@ -143,4 +149,22 @@ class Settings(context: Context) {
     var detectStation: Boolean
         get() = prefs.getBoolean("detect_station", true)
         set(value) = prefs.edit().putBoolean("detect_station", value).apply()
+
+    /**
+     * Read-only GitHub token for Check for updates (the repository is private).
+     * Stays on this phone: app backups don't include settings and Android backup is off.
+     */
+    var githubToken: String
+        get() = prefs.getString("github_token", "") ?: ""
+        set(value) = prefs.edit().putString("github_token", value).apply()
+
+    /**
+     * Build being installed from Settings, so the new version knows to say it's done; 0 = none.
+     * Written with commit(): the app is closed moments later by the install.
+     */
+    var pendingUpdateBuild: Int
+        get() = prefs.getInt("pending_update_build", 0)
+        set(value) {
+            prefs.edit().putInt("pending_update_build", value).commit()
+        }
 }

@@ -26,8 +26,8 @@ import kotlin.coroutines.resume
 
 /**
  * The only parts of Glovebox that use the internet, and only when you ask:
- * VIN lookup (NHTSA) and finding gas stations or shops on the map (OpenStreetMap).
- * Everything else works without a connection.
+ * VIN lookup (NHTSA) and finding gas stations or shops on the map (OpenStreetMap),
+ * plus Check for updates (update/Updater.kt). Everything else works without a connection.
  */
 object Http {
     val USER_AGENT = "Glovebox/${BuildConfig.VERSION_NAME} (personal Android app)"
