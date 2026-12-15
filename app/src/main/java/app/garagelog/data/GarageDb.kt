@@ -13,6 +13,7 @@ import android.database.sqlite.SQLiteOpenHelper
  *  v3 — reminders are for services only (expense categories lose their intervals).
  *  v4 — numbers rounded to the decimals the app keeps; "Vehicle purchase" category.
  *  v5 — saved places get a kind (gas station or service shop); services link to a shop.
+ *  v6 — each reminder says how often it notifies while overdue (default every day).
  *  A fresh install runs v1 then every upgrade step, so a new database and an upgraded
  *  one always end up identical.
  */
@@ -50,11 +51,14 @@ class GarageDb(context: Context) : SQLiteOpenHelper(context, NAME, null, VERSION
             Schema.V5.forEach { db.execSQL(it) }
             Schema.SHOPS_FROM_NAMES.forEach { db.execSQL(it) }
         }
+        if (oldVersion < 6) {
+            Schema.V6.forEach { db.execSQL(it) }
+        }
     }
 
     companion object {
         const val NAME = "garage.db"
-        const val VERSION = 5
+        const val VERSION = 6
 
         /** Child tables first, so deletes never trip a foreign key. */
         val TABLES_CHILD_FIRST = listOf(
@@ -219,7 +223,12 @@ object Schema {
         "ALTER TABLE services ADD COLUMN shop_id INTEGER"
     )
 
-    private val DIY_SQL = Shops.DIY_NAMES.joinToString(", ") { "'$it'" }
+    /** How often each reminder notifies while overdue (AlertFrequency name). */
+    val V6 = listOf(
+        "ALTER TABLE reminders ADD COLUMN alert TEXT NOT NULL DEFAULT 'DAILY'"
+    )
+
+    private val DIY_SQL =Shops.DIY_NAMES.joinToString(", ") { "'$it'" }
 
     /**
      * Shop names already typed on services become saved shops (one per name, ignoring

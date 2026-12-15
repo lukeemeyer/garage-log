@@ -20,9 +20,11 @@ import app.garagelog.GarageApp
 import app.garagelog.Graph
 import app.garagelog.MainActivity
 import app.garagelog.R
+import app.garagelog.data.AlertFrequency
 import app.garagelog.data.Backup
 import app.garagelog.data.DueState
 import app.garagelog.data.reminderState
+import app.garagelog.data.shouldAlert
 import app.garagelog.data.today
 import app.garagelog.ui.Fmt
 import java.time.LocalDateTime
@@ -43,7 +45,10 @@ fun scheduleBackgroundWork(context: Context) {
     )
 }
 
-/** Posts a notification for every reminder that is overdue. */
+/**
+ * Notifies about overdue reminders, each as often as its alert setting says (every day,
+ * week or month, once, or never). Runs about every 12 hours.
+ */
 class ReminderWorker(context: Context, params: WorkerParameters) : Worker(context, params) {
     override fun doWork(): Result {
         val ctx = applicationContext
@@ -61,10 +66,24 @@ class ReminderWorker(context: Context, params: WorkerParameters) : Worker(contex
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         )
         val manager = NotificationManagerCompat.from(ctx)
+        // "r<id>" -> "<day last notified>|<due point it was for>", kept only while overdue,
+        // so a reminder that's been reset starts fresh the next time it comes due.
+        val log = ctx.getSharedPreferences("reminder_alerts", Context.MODE_PRIVATE)
+        val stillOverdue = mutableSetOf<String>()
         for (vehicle in repo.vehicles()) {
             val odo = repo.currentOdometer(vehicle.id)
             for (r in repo.reminders(vehicle.id)) {
                 if (reminderState(r, now, odo) != DueState.OVERDUE) continue
+                val key = "r${r.id}"
+                stillOverdue += key
+                val duePoint = "${r.dueDate}/${r.dueOdometer}"
+                val logged = log.getString(key, null)?.split('|')
+                val lastDay = logged?.takeIf { it.size == 2 && it[1] == duePoint }?.get(0)?.toLongOrNull()
+                if (r.alert == AlertFrequency.NEVER) {
+                    manager.cancel(r.id.toInt())
+                    continue
+                }
+                if (!shouldAlert(r.alert, now, lastDay)) continue
                 val due = buildList {
                     r.dueDate?.let { add(Fmt.date(it)) }
                     r.dueOdometer?.let { add(Fmt.miles(it)) }
@@ -81,8 +100,17 @@ class ReminderWorker(context: Context, params: WorkerParameters) : Worker(contex
                 } catch (e: SecurityException) {
                     return Result.success()
                 }
+                log.edit().putString(key, "$now|$duePoint").apply()
             }
         }
+        // Reminders no longer overdue (done, reset or deleted): forget them and clear their alert.
+        val edit = log.edit()
+        for (key in log.all.keys) {
+            if (key in stillOverdue) continue
+            edit.remove(key)
+            key.removePrefix("r").toLongOrNull()?.let { manager.cancel(it.toInt()) }
+        }
+        edit.apply()
         return Result.success()
     }
 }

@@ -280,6 +280,7 @@ object Backup {
         put("dueDate", dayText(dueDate))
         put("dueOdometer", dueOdometer ?: JSONObject.NULL)
         put("notes", notes)
+        put("alert", alert.name)
     }
 
     private fun JSONObject.toReminder(): Reminder {
@@ -297,7 +298,9 @@ object Backup {
             lastDoneOdometer = doubleOrNull("lastDoneOdometer"),
             dueDate = dayOrNull("dueDate"),
             dueOdometer = doubleOrNull("dueOdometer"),
-            notes = optString("notes", "")
+            notes = optString("notes", ""),
+            // Optional: older backups don't have it (every day, as before).
+            alert = AlertFrequency.of(optString("alert", ""))
         )
     }
 

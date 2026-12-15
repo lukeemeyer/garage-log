@@ -104,10 +104,28 @@ data class Reminder(
     val lastDoneOdometer: Double? = null,
     val dueDate: Long? = null,
     val dueOdometer: Double? = null,
-    val notes: String = ""
+    val notes: String = "",
+    /** How often the phone is notified while this reminder is overdue. */
+    val alert: AlertFrequency = AlertFrequency.DAILY
 ) {
     val repeats: Boolean
         get() = intervalMiles != null || (intervalAmount != null && intervalUnit != null)
+}
+
+/**
+ * How often an overdue reminder sends a notification. It always shows as overdue in
+ * the app either way. [days] is the gap between alerts for the repeating choices.
+ */
+enum class AlertFrequency(val label: String, val shortLabel: String, val days: Int?) {
+    DAILY("Every day", "Alerts daily", 1),
+    WEEKLY("Every week", "Alerts weekly", 7),
+    MONTHLY("Every month", "Alerts monthly", 30),
+    ONCE("Just once", "Alerts once", null),
+    NEVER("Never (in the app only)", "No phone alerts", null);
+
+    companion object {
+        fun of(name: String?): AlertFrequency = entries.firstOrNull { it.name == name } ?: DAILY
+    }
 }
 
 data class Document(

@@ -44,6 +44,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import app.garagelog.Graph
 import app.garagelog.R
+import app.garagelog.data.AlertFrequency
 import app.garagelog.data.DueState
 import app.garagelog.data.Reminder
 import app.garagelog.data.completeReminder
@@ -190,6 +191,7 @@ private fun ReminderRow(r: Reminder, now: Long, odo: Double?, onOpen: () -> Unit
                 }
                 Text(dueText(r, odo, now), style = MaterialTheme.typography.bodyMedium)
                 intervalText(r.intervalMiles, r.intervalAmount, r.intervalUnit)?.let { SubText(it) }
+                if (r.alert != AlertFrequency.DAILY) SubText(r.alert.shortLabel)
                 TextButton(onClick = onDone) { Text("Mark done") }
             }
         }

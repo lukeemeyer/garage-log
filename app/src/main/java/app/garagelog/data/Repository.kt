@@ -689,6 +689,7 @@ class Repository(private val context: Context) {
         putOrNull("due_date", dueDate)
         putOrNull("due_odometer", dueOdometer?.let { Round.odometer(it) })
         put("notes", notes)
+        put("alert", alert.name)
     }
 
     private fun Document.toValues() = ContentValues().apply {
@@ -822,7 +823,8 @@ private fun Cursor.toReminder() = Reminder(
     lastDoneOdometer = dblOrNull("last_done_odometer"),
     dueDate = longOrNull("due_date"),
     dueOdometer = dblOrNull("due_odometer"),
-    notes = str("notes")
+    notes = str("notes"),
+    alert = AlertFrequency.of(str("alert"))
 )
 
 private fun Cursor.toDocument() = Document(

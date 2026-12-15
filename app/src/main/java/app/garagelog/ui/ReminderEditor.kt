@@ -17,6 +17,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import app.garagelog.Graph
+import app.garagelog.data.AlertFrequency
 import app.garagelog.data.IntervalUnit
 import app.garagelog.data.Reminder
 import app.garagelog.data.TypeKind
@@ -44,6 +45,7 @@ fun ReminderEditor(nav: Navigator, vehicleId: Long, reminderId: Long?) {
     var dueDate by remember { mutableStateOf(existing?.dueDate) }
     var dueOdo by remember { mutableStateOf(existing?.dueOdometer?.let { Fmt.plain(it, 1) } ?: "") }
     var notes by remember { mutableStateOf(existing?.notes ?: "") }
+    var alert by remember { mutableStateOf(existing?.alert ?: AlertFrequency.DAILY) }
     var error by remember { mutableStateOf<String?>(null) }
     var confirmDelete by remember { mutableStateOf(false) }
 
@@ -70,7 +72,9 @@ fun ReminderEditor(nav: Navigator, vehicleId: Long, reminderId: Long?) {
             error = "Give the reminder a name."
             return null
         }
-        val base = Reminder(id = existing?.id ?: 0, vehicleId = vehicleId, title = t, typeId = typeId, notes = notes.trim())
+        val base = Reminder(
+            id = existing?.id ?: 0, vehicleId = vehicleId, title = t, typeId = typeId, notes = notes.trim(), alert = alert
+        )
         if (repeats) {
             val miles = if (everyMiles.isBlank()) null else Fmt.parse(everyMiles)?.takeIf { it > 0 }
             val amount = if (everyAmount.isBlank()) null else Fmt.parseInt(everyAmount)?.takeIf { it > 0 }
@@ -178,6 +182,15 @@ fun ReminderEditor(nav: Navigator, vehicleId: Long, reminderId: Long?) {
                 decimals = 1
             )
         }
+        SectionTitle("When it's overdue")
+        DropdownField(
+            label = "Phone alert",
+            options = AlertFrequency.entries,
+            selected = alert,
+            optionLabel = { it.label },
+            onSelect = { alert = it }
+        )
+        SubText("It always shows as overdue in the app; this is only how often your phone notifies you.")
         PlainField(notes, { notes = it }, "Notes", singleLine = false)
     }
     }

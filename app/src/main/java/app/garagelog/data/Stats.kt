@@ -290,6 +290,16 @@ fun completeReminder(r: Reminder, doneDate: Long, doneOdometer: Double?): Remind
     return withLastDone(r, doneDate, doneOdometer ?: r.lastDoneOdometer)
 }
 
+/**
+ * Whether an overdue reminder should notify now, given its alert setting and the day it
+ * last notified for the same due point (null if it hasn't yet).
+ */
+fun shouldAlert(alert: AlertFrequency, today: Long, lastAlertDay: Long?): Boolean = when (alert) {
+    AlertFrequency.NEVER -> false
+    AlertFrequency.ONCE -> lastAlertDay == null
+    else -> lastAlertDay == null || today - lastAlertDay >= (alert.days ?: 1)
+}
+
 fun intervalText(miles: Double?, amount: Int?, unit: IntervalUnit?): String? {
     val parts = mutableListOf<String>()
     if (miles != null) parts.add(String.format(java.util.Locale.US, "%,.0f mi", miles))
