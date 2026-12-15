@@ -150,13 +150,10 @@ class Settings(context: Context) {
         get() = prefs.getBoolean("detect_station", true)
         set(value) = prefs.edit().putBoolean("detect_station", value).apply()
 
-    /**
-     * Read-only GitHub token for Check for updates (the repository is private).
-     * Stays on this phone: app backups don't include settings and Android backup is off.
-     */
-    var githubToken: String
-        get() = prefs.getString("github_token", "") ?: ""
-        set(value) = prefs.edit().putString("github_token", value).apply()
+    init {
+        // Build 25 kept a GitHub token for update checks; the repository is public now, so drop it.
+        if (prefs.contains("github_token")) prefs.edit().remove("github_token").apply()
+    }
 
     /**
      * Build being installed from Settings, so the new version knows to say it's done; 0 = none.

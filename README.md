@@ -1,7 +1,8 @@
-# Garage Log
+# Glovebox
 
-Your own fuel and service tracker for Android. Everything stays on the phone. The app has
-no internet permission, so it can't send anything anywhere.
+Your own fuel and service tracker for Android (formerly Garage Log). Everything stays on the
+phone and every feature works offline. The internet is only used when you ask for it: the
+station/shop map, VIN lookup, and Settings → Check for updates. No account, no tracking.
 
 ## What it does
 
@@ -23,12 +24,18 @@ no internet permission, so it can't send anything anywhere.
 
 ## Getting the app (GitHub builds it)
 
-Every push to `main` makes GitHub build a signed APK and publish it as a release.
-To install or update, on your phone:
+Every push to `main` makes GitHub build a signed APK and publish it as a release, with the
+changes listed in the release notes.
 
-1. Open **github.com/lukeemeyer/garage-log/releases/latest** (signed in to GitHub).
+**First install**, on your phone:
+
+1. Open **github.com/lukeemeyer/garage-log/releases/latest**.
 2. Tap the `.apk` file under **Assets**.
 3. Open it and allow installing from your browser when Android asks.
+
+**Updates**: in the app, Settings → Updates → **Check for updates**, then **Download and
+install**. The first time, Android asks you to let Glovebox install apps. The app closes for a
+moment while the new version goes in, and a notification says when it's done.
 
 The newest APK is also kept on the `apk` branch as `garage-log.apk`.
 
@@ -71,6 +78,8 @@ app/src/main/java/app/garagelog/
   GarageApp.kt         app start-up, settings, notification channel
   MainActivity.kt
   data/                database, models, MPG and reminder math, backups, document storage
+  net/                 the optional online parts: VIN lookup, station/shop search, location
   ui/                  screens (vehicles, fuel, service, reminders, docs, stats, settings)
+  update/              Check for updates: GitHub releases, download, install over itself
   work/                background reminder check and automatic backups
 ```

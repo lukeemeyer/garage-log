@@ -66,7 +66,7 @@ object Updater {
         stage.value = Stage.Checking
         scope.launch {
             stage.value = try {
-                val newer = newerReleases(Graph.settings.githubToken)
+                val newer = newerReleases()
                 if (newer.isEmpty()) Stage.UpToDate
                 else Stage.Available(newer.first().first, newer.flatMap { it.second }.distinct())
             } catch (e: UpdateError) {
@@ -98,11 +98,11 @@ object Updater {
     }
 
     /** Newer builds than this one, newest first, each with its "- " lines from the release notes. */
-    private fun newerReleases(token: String): List<Pair<Release, List<String>>> {
-        val conn = open(RELEASES, token, "application/vnd.github+json", follow = true)
+    private fun newerReleases(): List<Pair<Release, List<String>>> {
+        val conn = open(RELEASES, "application/vnd.github+json", follow = true)
         try {
             val code = conn.responseCode
-            if (code != 200) throw UpdateError(explain(code, conn, token))
+            if (code != 200) throw UpdateError(explain(code, conn))
             val list = JSONArray(conn.inputStream.bufferedReader().use { it.readText() })
             val out = mutableListOf<Pair<Release, List<String>>>()
             for (i in 0 until list.length()) {
@@ -180,46 +180,38 @@ object Updater {
     }
 
     private fun download(release: Release, write: (InputStream, Long) -> Unit) {
-        val token = Graph.settings.githubToken
-        var conn = open(release.assetUrl, token, "application/octet-stream", follow = false)
+        var conn = open(release.assetUrl, "application/octet-stream", follow = false)
         try {
             var code = conn.responseCode
             if (code in 300..399) {
                 val location = conn.getHeaderField("Location") ?: throw UpdateError("GitHub didn't give a download link.")
                 conn.disconnect()
-                // The file itself comes from GitHub's download servers; the token isn't sent there.
-                conn = open(location, null, "application/octet-stream", follow = true)
+                // The file itself comes from GitHub's download servers.
+                conn = open(location, "application/octet-stream", follow = true)
                 code = conn.responseCode
             }
-            if (code !in 200..299) throw UpdateError(explain(code, conn, token))
+            if (code !in 200..299) throw UpdateError(explain(code, conn))
             conn.inputStream.use { write(it, conn.contentLengthLong) }
         } finally {
             conn.disconnect()
         }
     }
 
-    private fun open(url: String, token: String?, accept: String, follow: Boolean): HttpURLConnection =
+    /** The repository is public, so no sign-in or token is needed (GitHub allows 60 checks an hour per network). */
+    private fun open(url: String, accept: String, follow: Boolean): HttpURLConnection =
         (URL(url).openConnection() as HttpURLConnection).apply {
             connectTimeout = 15_000
             readTimeout = 30_000
             instanceFollowRedirects = follow
             setRequestProperty("User-Agent", Http.USER_AGENT)
             setRequestProperty("Accept", accept)
-            if (url.startsWith("https://api.github.com/")) {
-                setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
-                if (!token.isNullOrBlank()) setRequestProperty("Authorization", "Bearer ${token.trim()}")
-            }
+            if (url.startsWith("https://api.github.com/")) setRequestProperty("X-GitHub-Api-Version", "2022-11-28")
         }
 
-    private fun explain(code: Int, conn: HttpURLConnection, token: String): String = when {
-        code == 401 -> "GitHub didn't accept the access token; it may have expired. Make a new one and paste it below."
+    private fun explain(code: Int, conn: HttpURLConnection): String = when {
         (code == 403 || code == 429) && conn.getHeaderField("X-RateLimit-Remaining") == "0" ->
-            "GitHub is limiting checks right now. Try again in an hour" +
-                (if (token.isBlank()) ", or add an access token below." else ".")
-        code == 403 -> "The access token isn't allowed to read releases. Give it read-only Contents access to garage-log."
-        code == 404 && token.isBlank() ->
-            "Glovebox's GitHub repository is private, so checking needs an access token. Add one below."
-        code == 404 -> "The access token can't see the garage-log repository. Check which repositories it has access to."
+            "GitHub is limiting checks from this network right now. Try again in an hour."
+        code == 404 -> "Couldn't find Glovebox's releases on GitHub. Try again later."
         else -> "GitHub answered with error $code. Try again later."
     }
 

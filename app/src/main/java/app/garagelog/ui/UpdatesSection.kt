@@ -7,14 +7,11 @@ import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -22,20 +19,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import app.garagelog.BuildConfig
-import app.garagelog.Graph
 import app.garagelog.update.Updater
 
 /** Settings → Updates: check GitHub for a newer build and install it over this one. */
 @Composable
 fun UpdatesSection() {
     val context = LocalContext.current
-    val settings = Graph.settings
     val stage by Updater.stage
-    var token by remember { mutableStateOf(settings.githubToken) }
-    var showTokenHelp by remember { mutableStateOf(settings.githubToken.isBlank()) }
     var askPermission by remember { mutableStateOf<Updater.Release?>(null) }
     var waitingFor by remember { mutableStateOf<Updater.Release?>(null) }
 
@@ -121,37 +112,6 @@ fun UpdatesSection() {
                 }
             }
         }
-    }
-
-    OutlinedTextField(
-        value = token,
-        onValueChange = {
-            token = it.trim()
-            settings.githubToken = token
-        },
-        label = { Text("GitHub access token") },
-        singleLine = true,
-        visualTransformation = PasswordVisualTransformation(),
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-        modifier = Modifier.fillMaxWidth()
-    )
-    SubText(
-        if (token.isBlank()) "Needed because Glovebox's code is in a private GitHub repository."
-        else "Kept on this phone only; it isn't in backups."
-    )
-    TextButton(onClick = { showTokenHelp = !showTokenHelp }) {
-        Text(if (showTokenHelp) "Hide how to get a token" else "How to get a token")
-    }
-    if (showTokenHelp) {
-        SubText(
-            "On github.com: your picture → Settings → Developer settings → Personal access tokens → " +
-                "Fine-grained tokens → Generate new token."
-        )
-        SubText(
-            "Repository access: only select repositories → garage-log. Permissions: Contents, read-only. " +
-                "Pick a long expiration; when it runs out, the check will say so."
-        )
-        SubText("Copy the token and paste it above.")
     }
 
     askPermission?.let { release ->
