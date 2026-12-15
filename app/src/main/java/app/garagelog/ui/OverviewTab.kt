@@ -145,6 +145,33 @@ fun OverviewTab(nav: Navigator, vehicle: Vehicle, rev: Int, filter: DateFilter =
             }
         }
 
+        // ---- VIN & plate ----
+        val hasIds = vehicle.vin.isNotBlank() || vehicle.plate.isNotBlank()
+        OverviewCard("VIN & plate", action = if (hasIds) "Edit" else "Add", onAction = { nav.go(Screen.EditVehicle(vid)) }) {
+            if (!hasIds) {
+                SubText("Add the VIN and license plate to have them here when you need them.")
+            } else {
+                listOf("VIN" to vehicle.vin, "Plate" to vehicle.plate).forEach { (label, value) ->
+                    Row(
+                        Modifier
+                            .fillMaxWidth()
+                            .clickable(enabled = value.isNotBlank()) { copyToClipboard(context, label, value) }
+                            .padding(vertical = 4.dp)
+                    ) {
+                        Text(label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.weight(1f))
+                        Text(
+                            value.ifBlank { "—" },
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Medium,
+                            modifier = Modifier.weight(2.4f)
+                        )
+                    }
+                }
+                SubText("Tap a value to copy it.")
+            }
+        }
+
         // ---- Specs ----
         OverviewCard("Specs", action = if (specs.isEmpty()) "Add" else "Edit", onAction = { nav.go(Screen.EditSpecs(vid)) }) {
             if (specs.isEmpty()) {
