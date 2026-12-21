@@ -296,8 +296,8 @@ Rules for a schema change:
 
 Reads Drivvo's per-vehicle "Export to CSV" (sections `##Refuelling`, `##Expense`, `##Service`,
 `##Reading`; columns by position because headers are localized). Skips records already in the
-app; links imported services to saved shops by name. The owner's Drivvo history was imported
-in November 2026.
+app; links imported services to saved shops by name. It was checked against the owner's real
+Drivvo export in November 2026, and the owner then ran the import on his phone.
 
 ---
 
