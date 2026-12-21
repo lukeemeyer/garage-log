@@ -4,6 +4,9 @@ Your own fuel and service tracker for Android (formerly Garage Log). Everything 
 phone and every feature works offline. The internet is only used when you ask for it: the
 station/shop map, VIN lookup, and Settings → Check for updates. No account, no tracking.
 
+**Maintaining it?** Start with [HANDOVER.md](HANDOVER.md): release process, signing key,
+data formats, decisions and backlog.
+
 ## What it does
 
 - **Multiple vehicles** with year, make, model, plate, VIN and notes
@@ -62,7 +65,7 @@ locally, set `GARAGELOG_KEYSTORE_PATH` (the path to `garagelog-signing.jks`) and
 
 ## Backup file format
 
-`garagelog-backup-YYYY-MM-DD.zip` contains:
+`glovebox-backup-YYYY-MM-DD.zip` (automatic ones: `glovebox-auto-YYYYMMDD-HHMM.zip`) contains:
 
 - `data.json`: vehicles, fuel, services (with line items), reminders and document records,
   with dates written as `YYYY-MM-DD`
@@ -82,4 +85,5 @@ app/src/main/java/app/garagelog/
   ui/                  screens (vehicles, fuel, service, reminders, docs, stats, settings)
   update/              Check for updates: GitHub releases, download, install over itself
   work/                background reminder check and automatic backups
+tools/verify-apk.py    checks that an APK is signed with the Glovebox key
 ```
