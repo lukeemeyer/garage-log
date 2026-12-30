@@ -365,7 +365,7 @@ fun FuelEditor(nav: Navigator, vehicleId: Long, fuelId: Long?) {
     var date by remember { mutableStateOf(existing?.date ?: today()) }
     var odometer by remember { mutableStateOf(existing?.odometer?.let { Fmt.plain(it, 1) } ?: "") }
     var gallons by remember { mutableStateOf(existing?.gallons?.let { Fmt.plain(it, 3) } ?: "") }
-    var price by remember { mutableStateOf(existing?.pricePerGallon?.let { Fmt.plain(it, 2) } ?: "") }
+    var price by remember { mutableStateOf(existing?.pricePerGallon?.let { Fmt.plain(it, 3) } ?: "") }
     var total by remember { mutableStateOf(existing?.total?.let { Fmt.plain(it, 2) } ?: "") }
     var full by remember { mutableStateOf(existing?.fullTank ?: true) }
     var missed by remember { mutableStateOf(existing?.missedPrevious ?: false) }
@@ -441,7 +441,7 @@ fun FuelEditor(nav: Navigator, vehicleId: Long, fuelId: Long?) {
                 gallons = Fmt.plain(t / p, 3); true
             } else false
             FuelPart.PRICE -> if (g != null && t != null && g > 0.0) {
-                price = Fmt.plain(t / g, 2); true
+                price = Fmt.plain(t / g, 3); true
             } else false
             FuelPart.TOTAL -> if (g != null && p != null) {
                 total = Fmt.plain(g * p, 2); true
@@ -596,7 +596,7 @@ fun FuelEditor(nav: Navigator, vehicleId: Long, fuelId: Long?) {
             }, "Price per gallon",
             prefix = "$",
             supporting = if (autoPart == FuelPart.PRICE) "Calculated from gallons and total" else priceHint,
-            decimals = 2,
+            decimals = 3,
             onFocusChange = { onPartFocus(FuelPart.PRICE, it) }
         )
         NumberField(

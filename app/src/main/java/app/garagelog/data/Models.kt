@@ -228,7 +228,7 @@ object DefaultTypes {
 object Round {
     fun odometer(v: Double): Double = to(v, 1)
     fun gallons(v: Double): Double = to(v, 3)
-    fun price(v: Double): Double = to(v, 2)
+    fun price(v: Double): Double = to(v, 3)
     fun money(v: Double): Double = to(v, 2)
 
     fun to(v: Double, decimals: Int): Double =

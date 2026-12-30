@@ -340,6 +340,9 @@ These were the owner's calls. Keep them unless the owner changes them.
 - Launcher shortcuts (long-press the icon): Log fill-up, Log service, Log expense.
 
 **Fill-ups**
+- Price per gallon takes 3 decimals (2.899) and is saved and calculated with all three. Lists,
+  averages and hints show 2, cut off rather than rounded ($2.89). The edit field keeps all
+  three, so saving again doesn't lose the last digit.
 - Gallons / price / total (build 23): on leaving one of the three (or pressing Done), if
   exactly one is empty it's calculated from the other two. A calculated number keeps following
   the other two until it's typed by hand ("Calculated from…" under it). Typed or saved numbers

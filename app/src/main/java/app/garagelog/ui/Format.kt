@@ -2,6 +2,7 @@ package app.garagelog.ui
 
 import app.garagelog.data.Round
 import java.math.BigDecimal
+import java.math.RoundingMode
 import java.text.NumberFormat
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
@@ -20,7 +21,12 @@ object Fmt {
     /** Rounded to whole miles, for averages and distances where a tenth is noise. */
     fun wholeMiles(v: Double): String = String.format(Locale.US, "%,.0f mi", v)
     fun gallons(v: Double): String = String.format(Locale.US, "%.3f gal", Round.gallons(v))
-    fun pricePerGallon(v: Double): String = String.format(Locale.US, "$%.2f/gal", Round.price(v))
+    /** Two places, cut off rather than rounded: a pump's 2.899 is saved in full and reads $2.89. */
+    fun pricePerGallon(v: Double): String {
+        val p = Round.price(v)
+        val shown = if (p.isFinite()) BigDecimal.valueOf(p).setScale(2, RoundingMode.DOWN).toPlainString() else "$p"
+        return "\$$shown/gal"
+    }
     fun mpg(v: Double): String = String.format(Locale.US, "%.1f mpg", v)
     fun perMile(v: Double): String = String.format(Locale.US, "$%.3f/mi", v)
     fun date(epochDay: Long): String = LocalDate.ofEpochDay(epochDay).format(dateFmt)
