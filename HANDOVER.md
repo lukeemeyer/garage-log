@@ -5,8 +5,8 @@ the old email address. This file replaces those notes: if something isn't writte
 the code, it wasn't recorded anywhere else.
 
 - **Written:** 2026-12-21
-- **Current release:** build 29 (version 2.0.29), commit `02ae3ea`, released 2026-12-15
-- **Branches at hand-over:** `main` and `dev` are identical; `apk` holds the build 29 APK
+- **Current release:** build 31 (version 2.0.31), commit `caafe23`, released 2026-12-30
+- **Branches at hand-over:** `main` and `dev` are identical; `apk` holds the latest release's APK
 - **Users:** the owner (Pixel phone) and one friend, both on sideloaded builds from this repo
 
 ---
@@ -478,6 +478,7 @@ See the rules in [§8](#8-data).
 | 25 | 2026-12-15 | Check for updates in Settings (with a GitHub token) |
 | 27 | 2026-12-15 | Check for updates without a token (repo made public) |
 | 29 | 2026-12-15 | Reminder phone-alert frequency (DB v6); VIN & plate card on Overview |
+| 31 | 2026-12-30 | Fill-up price per gallon takes 3 decimals and is shown with 2 |
 
 Release notes on GitHub before build 25 only say which commit they were built from; from
 build 25 on they list the changes.
